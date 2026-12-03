@@ -65,6 +65,63 @@ export class TestCasesController {
     return this.testCasesService.remove(projectId, id);
   }
 
+  @Post(':id/restore')
+  async restore(
+    @Param('projectId') projectId: string,
+    @Param('id') id: string,
+  ) {
+    return this.testCasesService.restore(projectId, id);
+  }
+
+  @Delete(':id/permanent')
+  async removePermanent(
+    @Param('projectId') projectId: string,
+    @Param('id') id: string,
+  ) {
+    return this.testCasesService.removePermanent(projectId, id);
+  }
+
+  @Post('trash/empty')
+  async emptyTrash(@Param('projectId') projectId: string) {
+    return this.testCasesService.emptyTrash(projectId);
+  }
+
+  @Patch(':id/favorite')
+  async toggleFavorite(
+    @Param('projectId') projectId: string,
+    @Param('id') id: string,
+    @Body() body: { isFavorite: boolean },
+  ) {
+    return this.testCasesService.toggleFavorite(projectId, id, body.isFavorite);
+  }
+
+  @Get(':id/comments')
+  async getComments(
+    @Param('projectId') projectId: string,
+    @Param('id') id: string,
+  ) {
+    return this.testCasesService.getComments(projectId, id);
+  }
+
+  @Post(':id/comments')
+  async addComment(
+    @Param('projectId') projectId: string,
+    @Param('id') id: string,
+    @CurrentUser('id') userId: string,
+    @Body() body: { content: string; mentions?: string[] },
+  ) {
+    return this.testCasesService.addComment(projectId, id, userId, body);
+  }
+
+  @Delete(':id/comments/:commentId')
+  async deleteComment(
+    @Param('projectId') projectId: string,
+    @Param('id') id: string,
+    @Param('commentId') commentId: string,
+  ) {
+    return this.testCasesService.deleteComment(projectId, id, commentId);
+  }
+
   @Post('import')
   async importCases(
     @Param('projectId') projectId: string,

@@ -12,6 +12,8 @@ export interface Project {
   name: string;
   key: string;
   description?: string;
+  isFavorite?: boolean;
+  isArchived?: boolean;
   _count?: {
     testCases: number;
     testPlans: number;
@@ -76,6 +78,8 @@ interface AppState {
   setActiveTab: (tab: ActiveTab) => void;
   selectedSuiteId: string | null;
   setSelectedSuiteId: (suiteId: string | null) => void;
+  caseViewMode: 'all' | 'favorites' | 'trash';
+  setCaseViewMode: (mode: 'all' | 'favorites' | 'trash') => void;
   openEditor: (testCaseId?: string | null) => void;
   closeEditor: () => void;
   setActiveTestRunId: (runId: string | null) => void;
@@ -94,6 +98,7 @@ export const useAppStore = create<AppState>((set) => ({
   currentProject: null,
   activeTab: 'test-cases',
   selectedSuiteId: null,
+  caseViewMode: 'all',
   isEditorOpen: false,
   editingTestCaseId: null,
   activeTestRunId: null,
@@ -118,9 +123,10 @@ export const useAppStore = create<AppState>((set) => ({
     localStorage.removeItem('qa_dock_token');
     set({ user: null, token: null, currentProject: null, selectedSuiteId: null, isAuthModalOpen: true, isProfileModalOpen: false });
   },
-  setCurrentProject: (project) => set({ currentProject: project, selectedSuiteId: null }),
+  setCurrentProject: (project) => set({ currentProject: project, selectedSuiteId: null, caseViewMode: 'all' }),
   setActiveTab: (activeTab) => set({ activeTab, activeTestRunId: null }),
-  setSelectedSuiteId: (selectedSuiteId) => set({ selectedSuiteId }),
+  setSelectedSuiteId: (selectedSuiteId) => set({ selectedSuiteId, caseViewMode: 'all' }),
+  setCaseViewMode: (caseViewMode) => set({ caseViewMode, selectedSuiteId: null }),
   openEditor: (testCaseId = null) => set({ isEditorOpen: true, editingTestCaseId: testCaseId }),
   closeEditor: () => set({ isEditorOpen: false, editingTestCaseId: null }),
   setActiveTestRunId: (activeTestRunId) => set({ activeTestRunId, activeTab: 'test-runs' }),

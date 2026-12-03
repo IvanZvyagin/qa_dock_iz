@@ -97,7 +97,12 @@ export class TestCasesService {
   async findAll(projectId: string, filter: FilterTestCaseDto) {
     const where: Prisma.TestCaseWhereInput = {
       projectId,
+      deletedAt: filter.trashed === 'true' ? { not: null } : null,
     };
+
+    if (filter.isFavorite === 'true') {
+      where.isFavorite = true;
+    }
 
     if (filter.search) {
       const numericSearch = /^\d+$/.test(filter.search.trim())
@@ -361,9 +366,81 @@ export class TestCasesService {
 
   async remove(projectId: string, id: string) {
     await this.findOne(projectId, id);
+    return this.prisma.testCase.update({
+      where: { id },
+      data: { deletedAt: new Date() },
+    });
+  }
+
+  async restore(projectId: string, id: string) {
+    await this.findOne(projectId, id);
+    return this.prisma.testCase.update({
+      where: { id },
+      data: { deletedAt: null },
+    });
+  }
+
+  async removePermanent(projectId: string, id: string) {
+    await this.findOne(projectId, id);
     return this.prisma.testCase.delete({
       where: { id },
     });
+  }
+
+  async emptyTrash(projectId: string) {
+    return this.prisma.testCase.deleteMany({
+      where: { projectId, deletedAt: { not: null } },
+    });
+  }
+
+  async toggleFavorite(projectId: string, id: string, isFavorite: boolean) {
+    await this.findOne(projectId, id);
+    return this.prisma.testCase.update({
+      where: { id },
+      data: { isFavorite: Boolean(isFavorite) },
+    });
+  }
+
+  async getComments(projectId: string, testCaseId: string) {
+    await this.findOne(projectId, testCaseId);
+    return this.prisma.comment.findMany({
+      where: { testCaseId },
+      include: {
+        author: { select: { id: true, name: true, email: true } },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+  }
+
+  async addComment(
+    projectId: string,
+    testCaseId: string,
+    userId: string,
+    dto: { content: string; mentions?: string[] },
+  ) {
+    await this.findOne(projectId, testCaseId);
+    if (!dto.content?.trim()) {
+      throw new BadRequestException('Текст комментария не может быть пустым');
+    }
+    return this.prisma.comment.create({
+      data: {
+        testCaseId,
+        authorId: userId || null,
+        content: dto.content.trim(),
+        mentions: Array.isArray(dto.mentions) ? dto.mentions : [],
+      },
+      include: {
+        author: { select: { id: true, name: true, email: true } },
+      },
+    });
+  }
+
+  async deleteComment(projectId: string, testCaseId: string, commentId: string) {
+    await this.findOne(projectId, testCaseId);
+    await this.prisma.comment.deleteMany({
+      where: { id: commentId, testCaseId },
+    });
+    return { success: true };
   }
 
   async bulkAction(projectId: string, dto: BulkActionDto) {
@@ -384,8 +461,9 @@ export class TestCasesService {
 
     switch (action) {
       case 'DELETE':
-        return this.prisma.testCase.deleteMany({
+        return this.prisma.testCase.updateMany({
           where: { id: { in: caseIds }, projectId },
+          data: { deletedAt: new Date() },
         });
 
       case 'SET_PRIORITY':

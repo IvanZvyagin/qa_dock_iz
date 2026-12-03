@@ -58,6 +58,13 @@ export class CreateTestCaseDto {
   parameters?: any[];
 
   @IsOptional()
+  customFields?: Record<string, any>;
+
+  @IsOptional()
+  @IsBoolean()
+  isFavorite?: boolean;
+
+  @IsOptional()
   @IsBoolean()
   isAutomated?: boolean;
 
