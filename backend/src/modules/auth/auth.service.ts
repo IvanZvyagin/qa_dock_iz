@@ -379,6 +379,11 @@ export class AuthService {
     return { success: true };
   }
 
+  async deleteMe(userId: string) {
+    await this.prisma.user.delete({ where: { id: userId } });
+    return { success: true };
+  }
+
   private generateToken(userId: string, email: string, role: string): string {
     return this.jwtService.sign({
       sub: userId,

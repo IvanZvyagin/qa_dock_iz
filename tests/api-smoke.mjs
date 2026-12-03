@@ -149,6 +149,12 @@ async function run() {
   });
   assert.equal(delPrjAdmin.status, 200);
 
+  console.log('7. Cleaning up temporary smoke users...');
+  const delAdminUser = await req('/auth/me', { method: 'DELETE', token: adminToken });
+  assert.equal(delAdminUser.status, 200);
+  const delQaUser = await req('/auth/me', { method: 'DELETE', token: qaToken });
+  assert.equal(delQaUser.status, 200);
+
   console.log('ALL API SMOKE TESTS PASSED!');
 }
 

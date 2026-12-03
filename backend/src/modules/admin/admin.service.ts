@@ -159,6 +159,29 @@ export class AdminService {
     return { success: true };
   }
 
+  async deleteUser(actor: { id: string; name: string }, targetUserId: string) {
+    if (targetUserId === actor.id) {
+      throw new BadRequestException('Нельзя удалить собственный аккаунт');
+    }
+    const target = await this.prisma.user.findUnique({ where: { id: targetUserId } });
+    if (!target) {
+      throw new NotFoundException('Пользователь не найден');
+    }
+
+    await this.prisma.user.delete({ where: { id: targetUserId } });
+
+    await this.audit.log({
+      userId: actor.id,
+      userName: actor.name,
+      action: 'USER_DELETED',
+      entityType: 'USER',
+      entityId: targetUserId,
+      details: { email: target.email, name: target.name },
+    });
+
+    return { success: true };
+  }
+
   // --- User Groups ---
 
   async listGroups() {

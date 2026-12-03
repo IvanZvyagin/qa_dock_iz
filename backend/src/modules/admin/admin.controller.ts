@@ -61,6 +61,12 @@ export class AdminController {
     return this.adminService.resetPassword(user, id, body.newPassword);
   }
 
+  @Delete('users/:id')
+  deleteUser(@CurrentUser() user: any, @Param('id') id: string) {
+    this.assertGlobalAdmin(user);
+    return this.adminService.deleteUser(user, id);
+  }
+
   @Get('groups')
   listGroups(@CurrentUser() user: any) {
     this.assertGlobalAdmin(user);

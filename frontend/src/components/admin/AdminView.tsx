@@ -135,6 +135,15 @@ export const AdminView: React.FC = () => {
     onError: (err: any) => toast.error(err.response?.data?.message || 'Ошибка сброса пароля'),
   });
 
+  const deleteUserMutation = useMutation({
+    mutationFn: async (userId: string) => api.delete(`/admin/users/${userId}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+      toast.success('Пользователь удалён');
+    },
+    onError: (err: any) => toast.error(err.response?.data?.message || 'Ошибка удаления пользователя'),
+  });
+
   const createGroupMutation = useMutation({
     mutationFn: async () =>
       (await api.post('/admin/groups', { name: newGroupName, description: newGroupDesc })).data,
@@ -373,19 +382,32 @@ export const AdminView: React.FC = () => {
                           <KeyRound className="w-3.5 h-3.5" />
                         </button>
                         {u.id !== currentUser.id && (
-                          <button
-                            onClick={() =>
-                              updateUserMutation.mutate({ id: u.id, data: { isBlocked: !u.isBlocked } })
-                            }
-                            title={u.isBlocked ? 'Разблокировать' : 'Заблокировать'}
-                            className={`p-1.5 rounded ${
-                              u.isBlocked
-                                ? 'text-emerald-500 hover:bg-emerald-50 dark:hover:bg-emerald-950/30'
-                                : 'text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30'
-                            }`}
-                          >
-                            {u.isBlocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-                          </button>
+                          <>
+                            <button
+                              onClick={() =>
+                                updateUserMutation.mutate({ id: u.id, data: { isBlocked: !u.isBlocked } })
+                              }
+                              title={u.isBlocked ? 'Разблокировать' : 'Заблокировать'}
+                              className={`p-1.5 rounded ${
+                                u.isBlocked
+                                  ? 'text-emerald-500 hover:bg-emerald-50 dark:hover:bg-emerald-950/30'
+                                  : 'text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-950/30'
+                              }`}
+                            >
+                              {u.isBlocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                            </button>
+                            <button
+                              onClick={() => {
+                                if (window.confirm(`Удалить пользователя ${u.name} (${u.email})?`)) {
+                                  deleteUserMutation.mutate(u.id);
+                                }
+                              }}
+                              title="Удалить пользователя"
+                              className="p-1.5 rounded text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
                         )}
                       </td>
                     </tr>

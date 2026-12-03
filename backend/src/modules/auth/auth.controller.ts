@@ -77,4 +77,10 @@ export class AuthController {
   async deletePersonalToken(@CurrentUser('id') userId: string, @Param('tokenId') tokenId: string) {
     return this.authService.deletePersonalToken(userId, tokenId);
   }
+
+  @UseGuards(JwtAuthGuard)
+  @Delete('me')
+  async deleteMe(@CurrentUser('id') userId: string) {
+    return this.authService.deleteMe(userId);
+  }
 }
