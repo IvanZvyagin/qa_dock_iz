@@ -7,6 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
 import { Role } from '@prisma/client';
+import * as crypto from 'crypto';
 
 @Injectable()
 export class ProjectsService {
@@ -312,5 +313,100 @@ export class ProjectsService {
       recentRuns,
       topFailing,
     };
+  }
+
+  // --- API Tokens ---
+
+  async getTokens(projectId: string) {
+    return this.prisma.apiToken.findMany({
+      where: { projectId },
+      select: {
+        id: true,
+        name: true,
+        prefix: true,
+        lastUsedAt: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async createToken(projectId: string, name: string) {
+    const raw = `qad_live_${crypto.randomBytes(24).toString('hex')}`;
+    const tokenHash = crypto.createHash('sha256').update(raw).digest('hex');
+    const prefix = `${raw.slice(0, 16)}...`;
+
+    const created = await this.prisma.apiToken.create({
+      data: {
+        projectId,
+        name: name.trim() || 'API Token',
+        tokenHash,
+        prefix,
+      },
+      select: {
+        id: true,
+        name: true,
+        prefix: true,
+        createdAt: true,
+      },
+    });
+
+    return { ...created, rawToken: raw };
+  }
+
+  async deleteToken(projectId: string, tokenId: string) {
+    await this.prisma.apiToken.deleteMany({
+      where: { id: tokenId, projectId },
+    });
+    return { success: true };
+  }
+
+  // --- Webhooks ---
+
+  async getWebhooks(projectId: string) {
+    return this.prisma.webhook.findMany({
+      where: { projectId },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async createWebhook(
+    projectId: string,
+    dto: { name: string; url: string; events: string[]; secret?: string },
+  ) {
+    return this.prisma.webhook.create({
+      data: {
+        projectId,
+        name: dto.name,
+        url: dto.url,
+        events: dto.events || ['TEST_RUN_COMPLETED'],
+        secret: dto.secret || null,
+        isActive: true,
+      },
+    });
+  }
+
+  async updateWebhook(
+    projectId: string,
+    webhookId: string,
+    dto: { name?: string; url?: string; events?: string[]; isActive?: boolean },
+  ) {
+    await this.prisma.webhook.updateMany({
+      where: { id: webhookId, projectId },
+      data: {
+        name: dto.name,
+        url: dto.url,
+        events: dto.events,
+        isActive: dto.isActive,
+      },
+    });
+    return this.prisma.webhook.findFirst({ where: { id: webhookId, projectId } });
+  }
+
+  async deleteWebhook(projectId: string, webhookId: string) {
+    await this.prisma.webhook.deleteMany({
+      where: { id: webhookId, projectId },
+    });
+    return { success: true };
   }
 }

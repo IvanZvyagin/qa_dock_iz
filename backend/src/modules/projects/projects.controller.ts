@@ -77,4 +77,52 @@ export class ProjectsController {
   ) {
     return this.projectsService.removeMember(id, userId);
   }
+
+  @Get(':id/tokens')
+  async getTokens(@Param('id') id: string) {
+    return this.projectsService.getTokens(id);
+  }
+
+  @Post(':id/tokens')
+  async createToken(@Param('id') id: string, @Body('name') name: string) {
+    return this.projectsService.createToken(id, name);
+  }
+
+  @Delete(':id/tokens/:tokenId')
+  async deleteToken(
+    @Param('id') id: string,
+    @Param('tokenId') tokenId: string,
+  ) {
+    return this.projectsService.deleteToken(id, tokenId);
+  }
+
+  @Get(':id/webhooks')
+  async getWebhooks(@Param('id') id: string) {
+    return this.projectsService.getWebhooks(id);
+  }
+
+  @Post(':id/webhooks')
+  async createWebhook(
+    @Param('id') id: string,
+    @Body() dto: { name: string; url: string; events: string[]; secret?: string },
+  ) {
+    return this.projectsService.createWebhook(id, dto);
+  }
+
+  @Patch(':id/webhooks/:webhookId')
+  async updateWebhook(
+    @Param('id') id: string,
+    @Param('webhookId') webhookId: string,
+    @Body() dto: { name?: string; url?: string; events?: string[]; isActive?: boolean },
+  ) {
+    return this.projectsService.updateWebhook(id, webhookId, dto);
+  }
+
+  @Delete(':id/webhooks/:webhookId')
+  async deleteWebhook(
+    @Param('id') id: string,
+    @Param('webhookId') webhookId: string,
+  ) {
+    return this.projectsService.deleteWebhook(id, webhookId);
+  }
 }

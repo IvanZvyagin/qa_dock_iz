@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   SlidersHorizontal,
   BarChart3,
+  Settings,
 } from 'lucide-react';
 import { useAppStore, Project } from '../../store/useAppStore';
 import { ThemeToggle } from './ThemeToggle';
@@ -82,6 +83,11 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
       label: 'CI/CD Автоматизация',
       icon: Webhook,
     },
+    {
+      id: 'settings' as const,
+      label: 'Настройки',
+      icon: Settings,
+    },
   ];
 
   const getActiveTabTitle = (tab: string) => {
@@ -98,6 +104,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
         return 'Аналитика';
       case 'automation':
         return 'CI/CD Автоматизация';
+      case 'settings':
+        return 'Настройки проекта';
       default:
         return 'Раздел';
     }
