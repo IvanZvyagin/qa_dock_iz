@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   BarChart3,
@@ -12,9 +12,11 @@ import {
 import { useAppStore } from '../../store/useAppStore';
 import { api } from '../../lib/api';
 import { cn, getPriorityLabel, getStatusLabel } from '../../lib/utils';
+import { CustomDashboardsPanel } from './CustomDashboardsPanel';
 
 export const AnalyticsView: React.FC = () => {
   const { currentProject, setActiveTestRunId } = useAppStore();
+  const [viewMode, setViewMode] = useState<'overview' | 'dashboards'>('overview');
 
   const { data, isLoading } = useQuery({
     queryKey: ['project-analytics', currentProject?.id],
@@ -48,7 +50,36 @@ export const AnalyticsView: React.FC = () => {
             Сводные метрики покрытия, автоматизации и стабильности прогонов
           </p>
         </div>
+        <div className="flex items-center gap-1 bg-slate-200/70 dark:bg-slate-900 p-1 rounded-lg border border-slate-300 dark:border-slate-800">
+          <button
+            onClick={() => setViewMode('overview')}
+            className={cn(
+              'px-3 py-1.5 rounded-md text-xs font-medium transition-colors',
+              viewMode === 'overview'
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200',
+            )}
+          >
+            Обзор проекта
+          </button>
+          <button
+            onClick={() => setViewMode('dashboards')}
+            className={cn(
+              'px-3 py-1.5 rounded-md text-xs font-medium transition-colors',
+              viewMode === 'dashboards'
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200',
+            )}
+          >
+            Пользовательские дашборды
+          </button>
+        </div>
       </div>
+
+      {viewMode === 'dashboards' ? (
+        <CustomDashboardsPanel />
+      ) : (
+        <>
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
@@ -225,6 +256,8 @@ export const AnalyticsView: React.FC = () => {
           )}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

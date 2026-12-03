@@ -14,6 +14,7 @@ import { ConfigurationsModule } from './modules/configurations/configurations.mo
 import { AdminModule } from './modules/admin/admin.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
+import { DashboardsModule } from './modules/dashboards/dashboards.module';
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import { IntegrationsModule } from './modules/integrations/integrations.module';
     ConfigurationsModule,
     AutomationIntegrationModule,
     IntegrationsModule,
+    DashboardsModule,
   ],
 })
 export class AppModule {}

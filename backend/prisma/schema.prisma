@@ -105,6 +105,7 @@ model User {
   comments         Comment[]
   savedFilters     SavedFilter[]
   notifications    Notification[]
+  dashboards       Dashboard[]
 
   @@map("users")
 }
@@ -134,6 +135,7 @@ model Project {
   parameters     ProjectParameter[]
   autoTests      AutoTest[]
   integrations   ProjectIntegration[]
+  dashboards     Dashboard[]
 
   @@map("projects")
 }
@@ -620,4 +622,41 @@ model ProjectIntegration {
 
   @@index([projectId, type])
   @@map("project_integrations")
+}
+
+model Dashboard {
+  id             String            @id @default(uuid())
+  projectId      String            @map("project_id")
+  ownerId        String?           @map("owner_id")
+  title          String
+  description    String?
+  isShared       Boolean           @default(false) @map("is_shared")
+  sharedUserIds  String[]          @default([]) @map("shared_user_ids")
+  sharedGroupIds String[]          @default([]) @map("shared_group_ids")
+  createdAt      DateTime          @default(now()) @map("created_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+
+  project        Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  owner          User?             @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  widgets        DashboardWidget[]
+
+  @@index([projectId])
+  @@map("dashboards")
+}
+
+model DashboardWidget {
+  id          String    @id @default(uuid())
+  dashboardId String    @map("dashboard_id")
+  title       String
+  widgetType  String    @map("widget_type") // KPI_SUMMARY | CASES_BY_STATUS | CASES_BY_PRIORITY | RECENT_RUNS | TOP_FAILING | FLAKY_AUTOTESTS | AUTOMATION_COVERAGE
+  filters     Json?
+  position    Int       @default(0)
+  width       Int       @default(1) // 1 = half width, 2 = full width
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  dashboard   Dashboard @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
+
+  @@index([dashboardId, position])
+  @@map("dashboard_widgets")
 }
