@@ -13,7 +13,7 @@ import { BulkActionDto, FilterTestCaseDto } from './dto/filter-test-case.dto';
 export class TestCasesService {
   constructor(private prisma: PrismaService) {}
 
-  async create(projectId: string, dto: CreateTestCaseDto) {
+  async create(projectId: string, dto: CreateTestCaseDto, userId?: string) {
     const project = await this.prisma.project.findUnique({
       where: { id: projectId },
     });
@@ -23,10 +23,18 @@ export class TestCasesService {
 
     const { steps, tagIds, ...caseData } = dto;
 
-    return this.prisma.testCase.create({
+    const maxRes = await this.prisma.testCase.aggregate({
+      _max: { numericId: true },
+    });
+    const nextNumericId = (maxRes._max.numericId ?? 100000) + 1;
+
+    const created = await this.prisma.testCase.create({
       data: {
         ...caseData,
         projectId,
+        authorId: userId || null,
+        numericId: nextNumericId,
+        version: 1,
         tags: tagIds && tagIds.length > 0
           ? { connect: tagIds.map((id) => ({ id })) }
           : undefined,
@@ -42,6 +50,9 @@ export class TestCasesService {
           : undefined,
       },
       include: {
+        author: {
+          select: { id: true, name: true, email: true },
+        },
         steps: {
           orderBy: { stepOrder: 'asc' },
           include: {
@@ -60,6 +71,27 @@ export class TestCasesService {
         tags: true,
       },
     });
+
+    await this.prisma.testCaseVersion.create({
+      data: {
+        testCaseId: created.id,
+        version: 1,
+        title: created.title,
+        description: created.description,
+        preConditions: created.preConditions,
+        postConditions: created.postConditions,
+        priority: created.priority,
+        status: created.status,
+        stepsSnapshot: created.steps.map((s) => ({
+          action: s.action,
+          expectedResult: s.expectedResult,
+          stepOrder: s.stepOrder,
+        })),
+        changedById: userId || null,
+      },
+    });
+
+    return created;
   }
 
   async findAll(projectId: string, filter: FilterTestCaseDto) {
@@ -68,10 +100,14 @@ export class TestCasesService {
     };
 
     if (filter.search) {
+      const numericSearch = /^\d+$/.test(filter.search.trim())
+        ? parseInt(filter.search.trim(), 10)
+        : null;
       where.OR = [
         { title: { contains: filter.search, mode: 'insensitive' } },
         { description: { contains: filter.search, mode: 'insensitive' } },
         { automationId: { contains: filter.search, mode: 'insensitive' } },
+        ...(numericSearch !== null ? [{ numericId: numericSearch }] : []),
       ];
     }
 
@@ -109,7 +145,7 @@ export class TestCasesService {
     const limit = filter.limit || 50;
     const skip = (page - 1) * limit;
 
-    const validSortFields = ['title', 'priority', 'status', 'createdAt', 'updatedAt', 'isAutomated', 'isShared'];
+    const validSortFields = ['numericId', 'title', 'priority', 'status', 'createdAt', 'updatedAt', 'isAutomated', 'isShared'];
     const sortBy = validSortFields.includes(filter.sortBy) ? filter.sortBy : 'createdAt';
     const sortOrder = (filter.sortOrder?.toLowerCase() === 'asc') ? 'asc' : 'desc';
 
@@ -119,6 +155,9 @@ export class TestCasesService {
         include: {
           suite: {
             select: { id: true, name: true },
+          },
+          author: {
+            select: { id: true, name: true, email: true },
           },
           steps: {
             orderBy: { stepOrder: 'asc' },
@@ -175,6 +214,17 @@ export class TestCasesService {
           },
         },
         tags: true,
+        author: {
+          select: { id: true, name: true, email: true },
+        },
+        versions: {
+          orderBy: { version: 'desc' },
+          include: {
+            changedBy: {
+              select: { id: true, name: true },
+            },
+          },
+        },
         project: {
           select: { id: true, name: true, key: true },
         },
@@ -197,7 +247,7 @@ export class TestCasesService {
     return testCase;
   }
 
-  async update(projectId: string, id: string, dto: UpdateTestCaseDto) {
+  async update(projectId: string, id: string, dto: UpdateTestCaseDto, userId?: string) {
     await this.findOne(projectId, id);
 
     const { steps, tagIds, ...caseData } = dto;
@@ -230,13 +280,17 @@ export class TestCasesService {
         };
       }
 
-      return tx.testCase.update({
+      const updated = await tx.testCase.update({
         where: { id },
         data: {
           ...caseData,
+          version: { increment: 1 },
           tags: tagsUpdate,
         },
         include: {
+          author: {
+            select: { id: true, name: true, email: true },
+          },
           steps: {
             orderBy: { stepOrder: 'asc' },
             include: {
@@ -255,6 +309,27 @@ export class TestCasesService {
           tags: true,
         },
       });
+
+      await tx.testCaseVersion.create({
+        data: {
+          testCaseId: updated.id,
+          version: updated.version,
+          title: updated.title,
+          description: updated.description,
+          preConditions: updated.preConditions,
+          postConditions: updated.postConditions,
+          priority: updated.priority,
+          status: updated.status,
+          stepsSnapshot: updated.steps.map((s) => ({
+            action: s.action,
+            expectedResult: s.expectedResult,
+            stepOrder: s.stepOrder,
+          })),
+          changedById: userId || null,
+        },
+      });
+
+      return updated;
     });
   }
 

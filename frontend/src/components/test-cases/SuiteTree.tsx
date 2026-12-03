@@ -187,11 +187,11 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
 
   if (isCollapsed) {
     return (
-      <div className="w-12 border-r border-slate-200/90 dark:border-slate-800/80 bg-white dark:bg-[#0c101c] p-2 flex flex-col items-center gap-3 shrink-0 transition-all duration-200 rounded-xl">
+      <div className="w-11 h-full border-r border-slate-200/90 dark:border-slate-800/80 bg-white dark:bg-[#111318] p-2 flex flex-col items-center gap-3 shrink-0 transition-all duration-200">
         <button
           onClick={onToggleCollapse}
-          title="Развернуть дерево тест-сьютов"
-          className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          title="Развернуть дерево секций"
+          className="p-1.5 rounded-md text-slate-500 hover:text-blue-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
         >
           <Folder className="w-4 h-4" />
         </button>
@@ -199,9 +199,9 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
           onClick={() => onSelectSuite(null, 'Все тест-кейсы')}
           title={`Все кейсы (${counts.total})`}
           className={cn(
-            'p-1.5 rounded-lg text-xs transition-colors',
+            'p-1.5 rounded-md text-xs transition-colors',
             selectedSuiteId === null
-              ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300 font-bold'
+              ? 'bg-blue-50 text-blue-600 dark:bg-blue-600/20 dark:text-blue-400 font-bold'
               : 'text-slate-400 hover:text-slate-600',
           )}
         >
@@ -212,50 +212,46 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
   }
 
   return (
-    <div className="w-64 border-r border-slate-200/90 dark:border-slate-800/80 bg-white dark:bg-[#0c101c] flex flex-col shrink-0 rounded-xl overflow-hidden shadow-2xs transition-colors">
-      {/* Tree Header */}
-      <div className="p-3 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-1.5 font-semibold text-xs text-slate-900 dark:text-slate-100">
-          <Folder className="w-4 h-4 text-indigo-500" />
-          <span>Тест-сьюты</span>
-        </div>
-
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => handleOpenCreate(null)}
-            title="Создать новую папку сьюта"
-            className="flex items-center gap-1 px-2 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 dark:text-indigo-300 text-[11px] font-semibold transition-colors"
-          >
-            <Plus className="w-3 h-3" />
-            <span>Папка</span>
-          </button>
-          {onToggleCollapse && (
+    <div className="w-full h-full border-r border-slate-200/90 dark:border-slate-800/80 bg-white dark:bg-[#111318] flex flex-col shrink-0 overflow-hidden transition-colors">
+      {/* Search & Create Header (Test IT style) */}
+      <div className="p-2.5 border-b border-slate-200/80 dark:border-slate-800/80 space-y-2 shrink-0">
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5 font-semibold text-xs text-slate-800 dark:text-slate-200">
+            <Folder className="w-3.5 h-3.5 text-blue-500" />
+            <span>Секции</span>
+          </div>
+          <div className="flex items-center gap-1">
             <button
-              onClick={onToggleCollapse}
-              title="Свернуть дерево"
-              className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded transition-colors"
+              onClick={() => handleOpenCreate(null)}
+              title="Создать новую папку"
+              className="flex items-center gap-1 px-2 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-600 dark:bg-blue-600/15 dark:hover:bg-blue-600/25 dark:text-blue-400 text-[11px] font-medium transition-colors cursor-pointer"
             >
-              <X className="w-3.5 h-3.5" />
+              <Plus className="w-3 h-3" />
+              <span>Папка</span>
             </button>
-          )}
-        </div>
-      </div>
-
-      {/* Search Input in Suites */}
-      {suites.length > 4 && (
-        <div className="p-2 border-b border-slate-100 dark:border-slate-800/60 shrink-0">
-          <div className="relative">
-            <Search className="w-3 h-3 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Поиск папок..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-7 pr-2.5 py-1 text-xs rounded-md bg-slate-50 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-indigo-500"
-            />
+            {onToggleCollapse && (
+              <button
+                onClick={onToggleCollapse}
+                title="Свернуть дерево"
+                className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
-      )}
+
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            placeholder="Поиск по имени"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-md bg-slate-50 dark:bg-[#181b22] border border-slate-200/80 dark:border-slate-700/70 text-slate-800 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors"
+          />
+        </div>
+      </div>
 
       {/* Tree Nodes List */}
       <div className="flex-1 overflow-y-auto p-2 space-y-0.5 text-xs">
@@ -305,139 +301,119 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
               Папки проекта
             </div>
 
-            {/* Suites Tree List */}
+            {/* Suites Tree List (Recursive unlimited nesting) */}
             {rootSuites.length === 0 ? (
               <div className="p-4 text-center text-[11px] text-slate-400 italic">
                 {search ? 'Папки не найдены' : 'Папок пока нет. Нажмите «+ Папка», чтобы сгруппировать тесты.'}
               </div>
             ) : (
-              rootSuites.map((suite) => {
-                const isSelected = selectedSuiteId === suite.id;
-                const children = getChildren(suite.id);
-                const hasChildren = children.length > 0;
-                const isExpanded = expandedSuiteIds.includes(suite.id);
+              (() => {
+                const renderSuiteNode = (suite: TestSuiteItem, depth: number, pathPrefix: string): React.ReactNode => {
+                  const isSelected = selectedSuiteId === suite.id;
+                  const children = getChildren(suite.id);
+                  const hasChildren = children.length > 0;
+                  const isExpanded = expandedSuiteIds.includes(suite.id);
+                  const fullPath = pathPrefix ? `${pathPrefix} / ${suite.name}` : suite.name;
 
-                return (
-                  <div key={suite.id} className="space-y-0.5">
-                    {/* Suite item */}
-                    <div
-                      onClick={() => onSelectSuite(suite.id, suite.name)}
-                      className={cn(
-                        'flex items-center justify-between px-2 py-1.5 rounded-lg cursor-pointer transition-colors group relative',
-                        isSelected
-                          ? 'bg-indigo-50 text-indigo-700 font-semibold dark:bg-indigo-950/40 dark:text-indigo-300'
-                          : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50',
-                      )}
-                    >
-                      <div className="flex items-center gap-1.5 overflow-hidden">
-                        {hasChildren ? (
-                          <button
-                            type="button"
-                            onClick={(e) => toggleExpand(suite.id, e)}
-                            className="p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                          >
-                            {isExpanded ? (
-                              <ChevronDown className="w-3 h-3" />
-                            ) : (
-                              <ChevronRight className="w-3 h-3" />
-                            )}
-                          </button>
-                        ) : (
-                          <span className="w-3" />
+                  return (
+                    <div key={suite.id} className="space-y-0.5">
+                      <div
+                        onClick={() => onSelectSuite(suite.id, fullPath)}
+                        style={{ paddingLeft: `${8 + depth * 14}px` }}
+                        className={cn(
+                          'flex items-center justify-between pr-2 py-1.5 rounded-lg cursor-pointer transition-colors group relative',
+                          isSelected
+                            ? 'bg-indigo-50 text-indigo-700 font-semibold dark:bg-indigo-950/40 dark:text-indigo-300'
+                            : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50',
                         )}
+                      >
+                        <div className="flex items-center gap-1.5 overflow-hidden">
+                          {hasChildren ? (
+                            <button
+                              type="button"
+                              onClick={(e) => toggleExpand(suite.id, e)}
+                              className="p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                            >
+                              {isExpanded ? (
+                                <ChevronDown className="w-3 h-3" />
+                              ) : (
+                                <ChevronRight className="w-3 h-3" />
+                              )}
+                            </button>
+                          ) : (
+                            <span className="w-3 shrink-0" />
+                          )}
 
-                        {isSelected || isExpanded ? (
-                          <FolderOpen className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                        ) : (
-                          <Folder className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        )}
+                          {isSelected || isExpanded ? (
+                            <FolderOpen className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                          ) : (
+                            <Folder className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          )}
 
-                        <span className="truncate">{suite.name}</span>
-                      </div>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
-                          {suite._count?.testCases || 0}
-                        </span>
-
-                        {/* Actions trigger */}
-                        <div className="opacity-0 group-hover:opacity-100 transition-opacity">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setActiveMenuSuiteId(activeMenuSuiteId === suite.id ? null : suite.id);
-                            }}
-                            className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                          >
-                            <MoreVertical className="w-3 h-3" />
-                          </button>
+                          <span className="truncate">{suite.name}</span>
                         </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+                            {suite._count?.testCases || 0}
+                          </span>
+
+                          <div className="opacity-0 group-hover:opacity-100 transition-opacity">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setActiveMenuSuiteId(activeMenuSuiteId === suite.id ? null : suite.id);
+                              }}
+                              className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                            >
+                              <MoreVertical className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {activeMenuSuiteId === suite.id && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="absolute right-1 top-full mt-1 w-32 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl z-50 py-1"
+                          >
+                            <button
+                              onClick={() => handleOpenCreate(suite.id)}
+                              className="w-full flex items-center gap-1.5 px-2.5 py-1 text-[11px] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            >
+                              <Plus className="w-3 h-3" /> Подпапка
+                            </button>
+                            <button
+                              onClick={() => handleOpenEdit(suite)}
+                              className="w-full flex items-center gap-1.5 px-2.5 py-1 text-[11px] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            >
+                              <Edit2 className="w-3 h-3" /> Изменить
+                            </button>
+                            <button
+                              onClick={() => {
+                                if (confirm(`Удалить папку «${suite.name}»? Тест-кейсы не удалятся, а перейдут в общий список.`)) {
+                                  deleteMutation.mutate(suite.id);
+                                }
+                              }}
+                              className="w-full flex items-center gap-1.5 px-2.5 py-1 text-[11px] text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                            >
+                              <Trash2 className="w-3 h-3" /> Удалить
+                            </button>
+                          </div>
+                        )}
                       </div>
 
-                      {/* Dropdown menu for suite */}
-                      {activeMenuSuiteId === suite.id && (
-                        <div
-                          onClick={(e) => e.stopPropagation()}
-                          className="absolute right-1 top-full mt-1 w-32 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl z-50 py-1"
-                        >
-                          <button
-                            onClick={() => handleOpenCreate(suite.id)}
-                            className="w-full flex items-center gap-1.5 px-2.5 py-1 text-[11px] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                          >
-                            <Plus className="w-3 h-3" /> Подпапка
-                          </button>
-                          <button
-                            onClick={() => handleOpenEdit(suite)}
-                            className="w-full flex items-center gap-1.5 px-2.5 py-1 text-[11px] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                          >
-                            <Edit2 className="w-3 h-3" /> Изменить
-                          </button>
-                          <button
-                            onClick={() => {
-                              if (confirm(`Удалить папку «${suite.name}»? Тест-кейсы не удалятся, а перейдут в общий список.`)) {
-                                deleteMutation.mutate(suite.id);
-                              }
-                            }}
-                            className="w-full flex items-center gap-1.5 px-2.5 py-1 text-[11px] text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
-                          >
-                            <Trash2 className="w-3 h-3" /> Удалить
-                          </button>
+                      {hasChildren && isExpanded && (
+                        <div className="space-y-0.5">
+                          {children.map((child) => renderSuiteNode(child, depth + 1, fullPath))}
                         </div>
                       )}
                     </div>
+                  );
+                };
 
-                    {/* Children suites */}
-                    {hasChildren && isExpanded && (
-                      <div className="pl-4 space-y-0.5 border-l border-slate-100 dark:border-slate-800/80 ml-2.5">
-                        {children.map((child) => {
-                          const isChildSelected = selectedSuiteId === child.id;
-                          return (
-                            <div
-                              key={child.id}
-                              onClick={() => onSelectSuite(child.id, `${suite.name} / ${child.name}`)}
-                              className={cn(
-                                'flex items-center justify-between px-2 py-1 rounded-lg cursor-pointer transition-colors group',
-                                isChildSelected
-                                  ? 'bg-indigo-50 text-indigo-700 font-semibold dark:bg-indigo-950/40 dark:text-indigo-300'
-                                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50',
-                              )}
-                            >
-                              <div className="flex items-center gap-1.5 truncate">
-                                <Folder className="w-3 h-3 text-slate-400 shrink-0" />
-                                <span className="truncate">{child.name}</span>
-                              </div>
-                              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-500">
-                                {child._count?.testCases || 0}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })
+                return rootSuites.map((suite) => renderSuiteNode(suite, 0, ''));
+              })()
             )}
           </>
         )}

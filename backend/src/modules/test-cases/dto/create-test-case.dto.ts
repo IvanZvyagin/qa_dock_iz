@@ -5,6 +5,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -41,6 +42,10 @@ export class CreateTestCaseDto {
   status?: TestCaseStatus;
 
   @IsOptional()
+  @IsString()
+  duration?: string;
+
+  @IsOptional()
   @IsBoolean()
   isAutomated?: boolean;
 
@@ -50,6 +55,10 @@ export class CreateTestCaseDto {
 
   @IsOptional()
   @IsString()
+  @Matches(/^[a-zA-Z0-9._\-/:#]{3,200}$/, {
+    message:
+      'Automation ID должен содержать от 3 до 200 символов (латиница, цифры, . _ - / : #) без пробелов',
+  })
   automationId?: string;
 
   @IsOptional()

@@ -32,6 +32,9 @@ enum TestCaseStatus {
   DRAFT
   ACTIVE
   DEPRECATED
+  READY
+  NOT_READY
+  NEEDS_WORK
 }
 
 enum TestPlanStatus {
@@ -70,7 +73,9 @@ model User {
 
   // Relations
   projectMembers ProjectMember[]
-  createdRuns    TestRun[]      @relation("RunCreator")
+  createdRuns    TestRun[]         @relation("RunCreator")
+  authoredCases  TestCase[]        @relation("TestCaseAuthor")
+  caseVersions   TestCaseVersion[] @relation("VersionAuthor")
 
   @@map("users")
 }
@@ -129,8 +134,11 @@ model TestSuite {
 
 model TestCase {
   id             String         @id @default(uuid())
+  numericId      Int?           @unique @map("numeric_id")
+  version        Int            @default(1)
   projectId      String         @map("project_id")
   suiteId        String?        @map("suite_id")
+  authorId       String?        @map("author_id")
   automationId   String?        @map("automation_id") // Unique identifier used by automated test runners (e.g., class.method or unique test key)
   title          String
   description    String?
@@ -138,25 +146,49 @@ model TestCase {
   postConditions String?        @map("post_conditions")
   priority       Priority       @default(MEDIUM)
   status         TestCaseStatus @default(ACTIVE)
+  duration       String?
   isAutomated    Boolean        @default(false) @map("is_automated")
   isShared       Boolean        @default(false) @map("is_shared") // Флаг: общий тест-кейс (reusable shared steps)
   createdAt      DateTime       @default(now()) @map("created_at")
   updatedAt      DateTime       @updatedAt @map("updated_at")
 
   // Relations
-  project        Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  suite          TestSuite?     @relation(fields: [suiteId], references: [id], onDelete: SetNull)
-  steps          TestStep[]     @relation("TestCaseSteps")
-  usedInSteps    TestStep[]     @relation("SharedStepTestCase")
-  tags           Tag[]          @relation("TestCaseTags")
-  testPlans      TestPlan[]     @relation("TestPlanCases")
+  project        Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  suite          TestSuite?        @relation(fields: [suiteId], references: [id], onDelete: SetNull)
+  author         User?             @relation("TestCaseAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  steps          TestStep[]        @relation("TestCaseSteps")
+  usedInSteps    TestStep[]        @relation("SharedStepTestCase")
+  tags           Tag[]             @relation("TestCaseTags")
+  testPlans      TestPlan[]        @relation("TestPlanCases")
   testResults    TestResult[]
+  versions       TestCaseVersion[]
 
   @@index([projectId, suiteId])
   @@index([projectId, automationId])
   @@index([projectId, status])
   @@index([projectId, isShared])
   @@map("test_cases")
+}
+
+model TestCaseVersion {
+  id             String         @id @default(uuid())
+  testCaseId     String         @map("test_case_id")
+  version        Int
+  title          String
+  description    String?
+  preConditions  String?        @map("pre_conditions")
+  postConditions String?        @map("post_conditions")
+  priority       Priority
+  status         TestCaseStatus
+  stepsSnapshot  Json?          @map("steps_snapshot")
+  changedById    String?        @map("changed_by_id")
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  testCase       TestCase       @relation(fields: [testCaseId], references: [id], onDelete: Cascade)
+  changedBy      User?          @relation("VersionAuthor", fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([testCaseId, version])
+  @@map("test_case_versions")
 }
 
 model TestStep {

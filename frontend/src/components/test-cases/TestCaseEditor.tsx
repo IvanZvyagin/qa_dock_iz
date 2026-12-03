@@ -12,12 +12,13 @@ import {
   Unlink,
   AlertCircle,
   Copy,
-  Layers,
-  Folder,
+  FileText,
+  Link2,
+  History,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { api } from '../../lib/api';
-import { cn } from '../../lib/utils';
+import { cn, getPriorityLabel, getStatusLabel } from '../../lib/utils';
 import { SharedStepsModal, TestCaseItem } from './SharedStepsModal';
 import { useToast } from '../ui/Toast';
 
@@ -28,6 +29,11 @@ interface Step {
   stepOrder: number;
   sharedTestCaseId?: string;
   sharedTestCase?: any;
+}
+
+interface SimpleStep {
+  action: string;
+  expectedResult: string;
 }
 
 interface Tag {
@@ -41,18 +47,58 @@ interface TestCaseEditorProps {
   defaultSuiteId?: string | null;
 }
 
+type TestCaseStatusType = 'DRAFT' | 'ACTIVE' | 'DEPRECATED' | 'READY' | 'NOT_READY' | 'NEEDS_WORK';
+
+function parseConditionSteps(raw?: string | null): SimpleStep[] {
+  if (!raw || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.map((item: any) => ({
+        action: String(item?.action ?? ''),
+        expectedResult: String(item?.expectedResult ?? ''),
+      }));
+    }
+  } catch {
+    // fallback for legacy plain-text preconditions/postconditions
+  }
+  return [{ action: raw, expectedResult: '' }];
+}
+
+function serializeConditionSteps(list: SimpleStep[]): string | undefined {
+  const valid = list.filter((s) => s.action.trim() || s.expectedResult.trim());
+  if (valid.length === 0) return undefined;
+  return JSON.stringify(
+    valid.map((s) => ({
+      action: s.action.trim(),
+      expectedResult: s.expectedResult.trim(),
+    })),
+  );
+}
+
 export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, defaultSuiteId }) => {
   const { currentProject, editingTestCaseId, closeEditor } = useAppStore();
   const toast = useToast();
 
+  const [activeSectionTab, setActiveSectionTab] = useState<'description' | 'changes' | 'automation'>('description');
+  const [isPreOpen, setIsPreOpen] = useState(true);
+  const [isStepsOpen, setIsStepsOpen] = useState(true);
+  const [isPostOpen, setIsPostOpen] = useState(true);
+
+  const [numericId, setNumericId] = useState<number | null>(null);
+  const [version, setVersion] = useState<number>(1);
+  const [selectedVersionNumber, setSelectedVersionNumber] = useState<number>(1);
+  const [isVersionDropdownOpen, setIsVersionDropdownOpen] = useState(false);
+  const [versions, setVersions] = useState<any[]>([]);
   const [title, setTitle] = useState('');
   const [suiteId, setSuiteId] = useState<string>(defaultSuiteId || '');
   const [availableSuites, setAvailableSuites] = useState<{ id: string; name: string }[]>([]);
   const [description, setDescription] = useState('');
-  const [preConditions, setPreConditions] = useState('');
-  const [postConditions, setPostConditions] = useState('');
+  const [preSteps, setPreSteps] = useState<SimpleStep[]>([]);
+  const [postSteps, setPostSteps] = useState<SimpleStep[]>([]);
   const [priority, setPriority] = useState<'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'>('MEDIUM');
-  const [status, setStatus] = useState<'DRAFT' | 'ACTIVE' | 'DEPRECATED'>('ACTIVE');
+  const [status, setStatus] = useState<TestCaseStatusType>('ACTIVE');
+  const [duration, setDuration] = useState('10m');
   const [isAutomated, setIsAutomated] = useState(false);
   const [isShared, setIsShared] = useState(false);
   const [automationId, setAutomationId] = useState('');
@@ -65,6 +111,7 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
   const [isSaving, setIsSaving] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Shared Steps Modal state
   const [isSharedModalOpen, setIsSharedModalOpen] = useState(false);
@@ -91,13 +138,18 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
         .get(`/projects/${currentProject.id}/test-cases/${editingTestCaseId}`)
         .then((res) => {
           const tc = res.data;
+          setNumericId(tc.numericId ?? null);
+          setVersion(tc.version ?? 1);
+          setSelectedVersionNumber(tc.version ?? 1);
+          setVersions(tc.versions || []);
           setTitle(tc.title || '');
           setSuiteId(tc.suiteId || '');
           setDescription(tc.description || '');
-          setPreConditions(tc.preConditions || '');
-          setPostConditions(tc.postConditions || '');
+          setPreSteps(parseConditionSteps(tc.preConditions));
+          setPostSteps(parseConditionSteps(tc.postConditions));
           setPriority(tc.priority || 'MEDIUM');
           setStatus(tc.status || 'ACTIVE');
+          setDuration(tc.duration || '');
           setIsAutomated(tc.isAutomated || false);
           setIsShared(tc.isShared || false);
           setAutomationId(tc.automationId || '');
@@ -111,7 +163,61 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
     }
   }, [editingTestCaseId, currentProject?.id]);
 
-  // Steps actions
+  const resetFormForNew = () => {
+    setTitle('');
+    setDescription('');
+    setPreSteps([]);
+    setPostSteps([]);
+    setPriority('MEDIUM');
+    setStatus('ACTIVE');
+    setDuration('10m');
+    setIsAutomated(false);
+    setIsShared(false);
+    setAutomationId('');
+    setSelectedTagIds([]);
+    setSteps([
+      { action: 'Открыть целевую страницу в браузере', expectedResult: 'Страница успешно загрузилась без ошибок', stepOrder: 0 },
+    ]);
+    setSaveError(null);
+  };
+
+  // Preconditions / Postconditions step helpers
+  const addConditionStep = (setter: React.Dispatch<React.SetStateAction<SimpleStep[]>>) => {
+    setter((prev) => [...prev, { action: '', expectedResult: '' }]);
+  };
+
+  const updateConditionStep = (
+    setter: React.Dispatch<React.SetStateAction<SimpleStep[]>>,
+    index: number,
+    field: 'action' | 'expectedResult',
+    value: string,
+  ) => {
+    setter((prev) => {
+      const next = [...prev];
+      next[index] = { ...next[index], [field]: value };
+      return next;
+    });
+  };
+
+  const cloneConditionStep = (
+    setter: React.Dispatch<React.SetStateAction<SimpleStep[]>>,
+    index: number,
+  ) => {
+    setter((prev) => {
+      const next = [...prev];
+      next.splice(index + 1, 0, { ...prev[index] });
+      return next;
+    });
+  };
+
+  const removeConditionStep = (
+    setter: React.Dispatch<React.SetStateAction<SimpleStep[]>>,
+    index: number,
+  ) => {
+    setter((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  // Main Steps actions
   const addStep = () => {
     setSteps([
       ...steps,
@@ -198,7 +304,7 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
     try {
       const res = await api.post(`/projects/${currentProject.id}/tags`, {
         name: newTagName.trim(),
-        color: '#4F46E5',
+        color: '#3B82F6',
       });
       setAvailableTags((prev) => [...prev, res.data]);
       setSelectedTagIds((prev) => [...prev, res.data.id]);
@@ -208,12 +314,8 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
     }
   };
 
-  // Insertion handlers from SharedStepsModal
   const handlePreconditionsInsert = (formattedText: string) => {
-    setPreConditions((prev) => {
-      if (!prev.trim()) return formattedText;
-      return `${prev.trim()}\n\n${formattedText}`;
-    });
+    setPreSteps((prev) => [...prev, { action: formattedText, expectedResult: '' }]);
   };
 
   const handleStepsInsert = (
@@ -247,10 +349,31 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
     }
   };
 
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const handleSelectVersion = (v: any) => {
+    setSelectedVersionNumber(v.version);
+    setIsVersionDropdownOpen(false);
+    setTitle(v.title || '');
+    setDescription(v.description || '');
+    setPreSteps(parseConditionSteps(v.preConditions));
+    setPostSteps(parseConditionSteps(v.postConditions));
+    setPriority(v.priority || 'MEDIUM');
+    setStatus(v.status || 'ACTIVE');
+    if (Array.isArray(v.stepsSnapshot) && v.stepsSnapshot.length > 0) {
+      setSteps(
+        v.stepsSnapshot.map((s: any, idx: number) => ({
+          action: s.action || '',
+          expectedResult: s.expectedResult || '',
+          stepOrder: s.stepOrder ?? idx,
+        })),
+      );
+    }
+  };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const AUTOMATION_ID_REGEX = /^[a-zA-Z0-9._\-/:#]{3,200}$/;
+  const isAutomationIdInvalid =
+    isAutomated && automationId.trim().length > 0 && !AUTOMATION_ID_REGEX.test(automationId.trim());
+
+  const submitSave = async (createAnother: boolean) => {
     setSaveError(null);
 
     if (!title.trim()) {
@@ -258,8 +381,16 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
       return;
     }
 
+    if (isAutomationIdInvalid) {
+      setSaveError(
+        'Некорректный Automation ID: используйте от 3 до 200 символов (латиница, цифры, . _ - / : #) без пробелов.',
+      );
+      setActiveSectionTab('automation');
+      return;
+    }
+
     if (!currentProject?.id) {
-      setSaveError('Ошибка: проект не выбран. Пожалуйста, выберите проект в левом меню.');
+      setSaveError('Ошибка: проект не выбран.');
       return;
     }
 
@@ -279,10 +410,11 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
       title: title.trim(),
       suiteId: suiteId ? suiteId : null,
       description: description.trim() || undefined,
-      preConditions: preConditions.trim() || undefined,
-      postConditions: postConditions.trim() || undefined,
+      preConditions: serializeConditionSteps(preSteps),
+      postConditions: serializeConditionSteps(postSteps),
       priority,
       status,
+      duration: duration.trim() || undefined,
       isAutomated,
       isShared,
       automationId: isAutomated && automationId.trim() ? automationId.trim() : undefined,
@@ -302,7 +434,11 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
         toast.success('Тест-кейс создан', `«${title.trim()}» добавлен в проект`);
       }
       onSaved();
-      closeEditor();
+      if (createAnother && !editingTestCaseId) {
+        resetFormForNew();
+      } else {
+        closeEditor();
+      }
     } catch (err: any) {
       console.error('Failed to save test case', err);
       const msg = err.response?.data?.message;
@@ -314,462 +450,687 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
     }
   };
 
-  return (
-    <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 dark:bg-black/80 backdrop-blur-xs p-4 overflow-y-auto animate-in fade-in duration-150">
-        <div className="bg-white dark:bg-[#0c101c] border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
-          {/* Modal Header */}
-          <div className="px-6 py-3.5 border-b border-slate-200/90 dark:border-slate-800/80 flex items-center justify-between bg-slate-50/70 dark:bg-[#0e1424] shrink-0">
-            <div className="flex items-center gap-3">
-              <div className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-400 dark:border-indigo-800/50 flex items-center justify-center font-bold text-xs">
-                {editingTestCaseId ? 'РЕД' : 'НОВ'}
+  const renderSimpleStepSection = (
+    label: string,
+    list: SimpleStep[],
+    setter: React.Dispatch<React.SetStateAction<SimpleStep[]>>,
+    isOpen: boolean,
+    setIsOpen: (v: boolean) => void,
+    extraAction?: React.ReactNode,
+  ) => (
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() => setIsOpen(!isOpen)}
+          className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300 cursor-pointer"
+        >
+          {isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+          <span>{label}</span>
+          <span className="px-1.5 py-0.2 rounded bg-slate-200/80 dark:bg-[#23262b] text-[10px] font-mono text-slate-600 dark:text-slate-300">
+            {list.length}
+          </span>
+        </button>
+        {extraAction}
+      </div>
+
+      {isOpen && (
+        <div className="space-y-2">
+          {list.length > 0 && (
+            <div className="grid grid-cols-[28px_1fr_1fr_56px] gap-2 px-2 text-[11px] text-slate-400">
+              <span />
+              <span>Действие</span>
+              <span>Ожидаемый результат</span>
+              <span />
+            </div>
+          )}
+
+          {list.map((item, idx) => (
+            <div
+              key={idx}
+              className="grid grid-cols-[28px_1fr_1fr_56px] items-start gap-2 p-2 rounded bg-slate-50/70 dark:bg-[#181a1d] border border-slate-200 dark:border-slate-800"
+            >
+              <div className="pt-1.5 text-center text-[11px] font-mono text-slate-400">
+                {idx + 1}
               </div>
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-                  <span>{editingTestCaseId ? 'Редактирование тест-кейса' : 'Новый тест-кейс'}</span>
-                  {isShared && (
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-500/20 dark:text-indigo-300 dark:border-indigo-500/30 flex items-center gap-1">
-                      <Sparkles className="w-3 h-3 text-indigo-500" />
-                      Общий тест-кейс
-                    </span>
-                  )}
-                </h2>
+              <textarea
+                rows={2}
+                placeholder="Действие..."
+                value={item.action}
+                onChange={(e) => updateConditionStep(setter, idx, 'action', e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#141619] border border-slate-200 dark:border-slate-700/80 text-xs text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-blue-500 resize-y"
+              />
+              <textarea
+                rows={2}
+                placeholder="Ожидаемый результат..."
+                value={item.expectedResult}
+                onChange={(e) => updateConditionStep(setter, idx, 'expectedResult', e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#141619] border border-slate-200 dark:border-slate-700/80 text-xs text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-blue-500 resize-y"
+              />
+              <div className="flex items-center justify-end gap-1 pt-1">
+                <button
+                  type="button"
+                  onClick={() => cloneConditionStep(setter, idx)}
+                  title="Дублировать"
+                  className="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => removeConditionStep(setter, idx)}
+                  title="Удалить"
+                  className="p-1 rounded text-slate-400 hover:text-rose-500 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
+          ))}
+
+          <button
+            type="button"
+            onClick={() => addConditionStep(setter)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-slate-100 hover:bg-slate-200 dark:bg-[#23262b] dark:hover:bg-[#2c3036] text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Добавить</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <>
+      <div className="fixed inset-0 z-50 bg-white dark:bg-[#141619] flex flex-col animate-in fade-in duration-150">
+        {/* Top Bar (Test IT style) */}
+        <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#111318] flex items-center gap-3 shrink-0">
+          {numericId && (
+            <span className="font-mono text-sm font-bold text-slate-700 dark:text-slate-200 px-2 py-1 rounded bg-slate-200/70 dark:bg-[#1b1e24] shrink-0">
+              {String(numericId).padStart(6, '0')}
+            </span>
+          )}
+          <input
+            type="text"
+            placeholder="Введите название"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            className="flex-1 px-3 py-1.5 bg-white dark:bg-[#141619] border border-slate-300 dark:border-slate-700 rounded text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-blue-500"
+          />
+
+          <button
+            type="button"
+            disabled={isSaving || isLoading}
+            onClick={() => submitSave(false)}
+            className="px-4 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded text-xs font-medium transition-colors disabled:opacity-50 cursor-pointer shrink-0"
+          >
+            {isSaving ? 'Сохранение...' : 'Сохранить'}
+          </button>
+
+          {!editingTestCaseId && (
             <button
-              onClick={closeEditor}
-              className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              type="button"
+              disabled={isSaving || isLoading}
+              onClick={() => submitSave(true)}
+              className="hidden sm:inline-flex px-3.5 py-1.5 bg-slate-200 hover:bg-slate-300 dark:bg-[#23262b] dark:hover:bg-[#2c3036] text-slate-800 dark:text-slate-200 rounded text-xs font-medium transition-colors disabled:opacity-50 cursor-pointer shrink-0"
             >
-              <X className="w-4 h-4" />
+              Сохранить и создать новый
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={closeEditor}
+            className="p-1.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            title="Закрыть"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {saveError && (
+          <div className="px-4 py-2 bg-rose-50 dark:bg-rose-950/40 border-b border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2 shrink-0">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{saveError}</span>
+          </div>
+        )}
+
+        {/* 3-Column Body */}
+        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+          {/* Left Navigation Tabs */}
+          <div className="w-full lg:w-52 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-[#111318] p-2.5 flex lg:flex-col gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveSectionTab('description')}
+              className={cn(
+                'flex items-center gap-2 px-3 py-2 rounded text-xs font-medium transition-colors text-left cursor-pointer',
+                activeSectionTab === 'description'
+                  ? 'bg-blue-50 text-blue-700 dark:bg-blue-600/20 dark:text-blue-300'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60',
+              )}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Описание</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSectionTab('changes')}
+              className={cn(
+                'flex items-center gap-2 px-3 py-2 rounded text-xs font-medium transition-colors text-left cursor-pointer',
+                activeSectionTab === 'changes'
+                  ? 'bg-blue-50 text-blue-700 dark:bg-blue-600/20 dark:text-blue-300'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60',
+              )}
+            >
+              <History className="w-3.5 h-3.5" />
+              <span>Изменения</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSectionTab('automation')}
+              className={cn(
+                'flex items-center gap-2 px-3 py-2 rounded text-xs font-medium transition-colors text-left cursor-pointer',
+                activeSectionTab === 'automation'
+                  ? 'bg-blue-50 text-blue-700 dark:bg-blue-600/20 dark:text-blue-300'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60',
+              )}
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              <span>Связанные автотесты</span>
             </button>
           </div>
 
-          {/* Modal Body */}
-          {isLoading ? (
-            <div className="p-12 text-center text-slate-400 text-xs">Загрузка данных тест-кейса...</div>
-          ) : (
-            <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-5 space-y-4">
-              {saveError && (
-                <div className="p-3 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/30 dark:border-rose-800 dark:text-rose-400 text-xs flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{saveError}</span>
-                </div>
-              )}
-
-              {/* Title, Suite & Priority Row */}
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-                <div className="md:col-span-6 space-y-1">
-                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Название кейса <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="например, Проверка авторизации через Google OAuth 2.0"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-indigo-500 transition-colors"
-                  />
-                </div>
-
-                <div className="md:col-span-3 space-y-1">
-                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300 flex items-center gap-1">
-                    <Folder className="w-3.5 h-3.5 text-indigo-500" />
-                    <span>Тест-сьют / Папка</span>
-                  </label>
-                  <select
-                    value={suiteId}
-                    onChange={(e) => setSuiteId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500 transition-colors"
-                  >
-                    <option value="">Без папки (Общий список)</option>
-                    {availableSuites.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        📁 {s.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="md:col-span-3 space-y-1">
-                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300">Приоритет</label>
-                  <select
-                    value={priority}
-                    onChange={(e) => setPriority(e.target.value as any)}
-                    className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500 transition-colors"
-                  >
-                    <option value="LOW">🟢 Низкий</option>
-                    <option value="MEDIUM">🟡 Средний</option>
-                    <option value="HIGH">🟠 Высокий</option>
-                    <option value="CRITICAL">🔴 Критический</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Status, Shared & Automation Row */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-slate-50/70 dark:bg-slate-900/40 p-3 rounded-xl border border-slate-200/80 dark:border-slate-800/80">
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300">Жизненный цикл</label>
-                  <select
-                    value={status}
-                    onChange={(e) => setStatus(e.target.value as any)}
-                    className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                  >
-                    <option value="ACTIVE">Активный (Готов)</option>
-                    <option value="DRAFT">Черновик (В работе)</option>
-                    <option value="DEPRECATED">Устаревший</option>
-                  </select>
-                </div>
-
-                <div className="space-y-2 md:col-span-2">
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <label className="flex items-center gap-2 cursor-pointer text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/30 px-2 py-1 rounded-lg border border-indigo-200 dark:border-indigo-800/50 hover:bg-indigo-100 dark:hover:bg-indigo-950/50 transition-colors">
-                      <input
-                        type="checkbox"
-                        checked={isShared}
-                        onChange={(e) => setIsShared(e.target.checked)}
-                        className="rounded border-slate-300 dark:border-slate-700 text-indigo-600 focus:ring-0"
-                      />
-                      <Sparkles className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
-                      <span>Общий тест-кейс (Шаблон шагов)</span>
-                    </label>
-
-                    <label className="flex items-center gap-1.5 cursor-pointer text-xs text-slate-600 dark:text-slate-400">
-                      <input
-                        type="checkbox"
-                        checked={isAutomated}
-                        onChange={(e) => setIsAutomated(e.target.checked)}
-                        className="rounded border-slate-300 dark:border-slate-700 text-indigo-600 focus:ring-0"
-                      />
-                      <Bot className="w-3.5 h-3.5 text-cyan-500" />
-                      <span>Автоматизирован</span>
-                    </label>
+          {/* Center Content Area */}
+          <div className="flex-1 overflow-y-auto p-6 space-y-7 bg-white dark:bg-[#141619]">
+            {isLoading ? (
+              <div className="py-16 text-center text-xs text-slate-400">Загрузка тест-кейса...</div>
+            ) : activeSectionTab === 'changes' ? (
+              <div className="max-w-2xl space-y-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  История версий тест-кейса
+                </h3>
+                {versions.length === 0 ? (
+                  <div className="p-6 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#181a1d] text-xs text-slate-400 text-center">
+                    История изменений появится после сохранения тест-кейса.
                   </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {versions.map((v: any) => (
+                      <div
+                        key={v.id}
+                        className="p-3.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#181a1d] space-y-1.5 text-xs"
+                      >
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded bg-blue-600/15 text-blue-600 dark:text-blue-300 font-mono font-semibold text-[11px]">
+                              v{v.version}
+                            </span>
+                            <span className="font-medium text-slate-800 dark:text-slate-200">
+                              {v.title}
+                            </span>
+                          </div>
+                          <span className="text-[11px] text-slate-400">
+                            {new Date(v.createdAt).toLocaleString('ru-RU')}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+                          <span>Автор правки: {v.changedBy?.name || 'Система'}</span>
+                          <span>•</span>
+                          <span>Статус: {getStatusLabel(v.status)}</span>
+                          <span>•</span>
+                          <span>Приоритет: {getPriorityLabel(v.priority)}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : activeSectionTab === 'automation' ? (
+              <div className="max-w-xl space-y-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Связь с автотестами (CI/CD)
+                </h3>
 
-                  {isAutomated ? (
+                <label className="flex items-center gap-2.5 p-3 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#181a1d] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isAutomated}
+                    onChange={(e) => setIsAutomated(e.target.checked)}
+                    className="rounded border-slate-300 dark:border-slate-600 text-blue-600"
+                  />
+                  <Bot className="w-4 h-4 text-cyan-500" />
+                  <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                    Тест-кейс автоматизирован
+                  </span>
+                </label>
+
+                {isAutomated && (
+                  <div>
+                    <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1.5">
+                      Automation ID (идентификатор в CI/CD отчётах)
+                    </label>
                     <input
                       type="text"
-                      placeholder="например, tests.e2e.auth#test_google_login"
+                      placeholder="например, tests/login.spec.ts#testLogin"
                       value={automationId}
                       onChange={(e) => setAutomationId(e.target.value)}
-                      className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-cyan-300 dark:border-cyan-500/40 text-xs text-cyan-700 dark:text-cyan-300 font-mono placeholder-slate-400 focus:outline-none focus:border-cyan-500"
+                      className={cn(
+                        'w-full px-3 py-2 rounded bg-slate-50 dark:bg-[#181a1d] border text-xs font-mono text-slate-800 dark:text-slate-200 focus:outline-none',
+                        isAutomationIdInvalid
+                          ? 'border-rose-500 focus:border-rose-500'
+                          : 'border-slate-200 dark:border-slate-700 focus:border-blue-500',
+                      )}
                     />
-                  ) : (
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Флаг «Общий тест-кейс» делает данный кейс модулем шагов, доступным для повторного использования в других кейсах проекта.
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Tags Selector */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                  <TagIcon className="w-3.5 h-3.5 text-indigo-500" />
-                  Теги
-                </label>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {availableTags.map((tag) => {
-                    const isSelected = selectedTagIds.includes(tag.id);
-                    return (
-                      <button
-                        type="button"
-                        key={tag.id}
-                        onClick={() => toggleTag(tag.id)}
-                        className={cn(
-                          'px-2 py-0.5 rounded-full text-xs font-medium border transition-all flex items-center gap-1.5',
-                          isSelected
-                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
-                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:border-slate-300',
-                        )}
-                      >
-                        <span
-                          className="w-1.5 h-1.5 rounded-full"
-                          style={{ backgroundColor: tag.color || '#4F46E5' }}
-                        />
-                        {tag.name}
-                      </button>
-                    );
-                  })}
-
-                  <div className="flex items-center gap-1">
-                    <input
-                      type="text"
-                      placeholder="+ Новый тег"
-                      value={newTagName}
-                      onChange={(e) => setNewTagName(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleCreateTag();
-                        }
-                      }}
-                      className="px-2 py-0.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-indigo-500 w-24"
-                    />
-                    {newTagName.trim() && (
-                      <button
-                        type="button"
-                        onClick={handleCreateTag}
-                        className="p-1 rounded-full bg-indigo-600 text-white hover:bg-indigo-500 text-xs"
-                      >
-                        <Plus className="w-3 h-3" />
-                      </button>
+                    {isAutomationIdInvalid ? (
+                      <p className="mt-1.5 text-[11px] text-rose-500">
+                        Допустимы только латинские буквы, цифры и символы . _ - / : # (от 3 до 200 символов, без пробелов).
+                      </p>
+                    ) : (
+                      <p className="mt-1.5 text-[11px] text-slate-400">
+                        Формат: латиница, цифры, . _ - / : # (без пробелов и кириллицы).
+                      </p>
                     )}
                   </div>
-                </div>
+                )}
               </div>
+            ) : (
+              <>
+                {/* ПРЕДУСЛОВИЯ ТЕСТА */}
+                {renderSimpleStepSection(
+                  'Предусловия теста',
+                  preSteps,
+                  setPreSteps,
+                  isPreOpen,
+                  setIsPreOpen,
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSharedModalMode('preconditions');
+                      setIsSharedModalOpen(true);
+                    }}
+                    className="flex items-center gap-1 text-[11px] text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>Вставить из готового кейса</span>
+                  </button>,
+                )}
 
-              {/* Description & Pre/Post conditions */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div className="space-y-1">
+                {/* ШАГИ */}
+                <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                      Предусловия (Pre-Conditions)
-                    </label>
                     <button
                       type="button"
-                      onClick={() => {
-                        setSharedModalMode('preconditions');
-                        setIsSharedModalOpen(true);
-                      }}
-                      className="flex items-center gap-1 text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline font-medium transition-colors"
-                      title="Выбрать готовый тест-кейс для вставки в предусловия"
+                      onClick={() => setIsStepsOpen(!isStepsOpen)}
+                      className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300 cursor-pointer"
                     >
-                      <Sparkles className="w-3 h-3" />
-                      + Вставить из готового кейса
+                      {isStepsOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                      <span>Шаги</span>
+                      <span className="px-1.5 py-0.2 rounded bg-slate-200/80 dark:bg-[#23262b] text-[10px] font-mono text-slate-600 dark:text-slate-300">
+                        {steps.length}
+                      </span>
                     </button>
-                  </div>
-                  <textarea
-                    rows={2}
-                    placeholder="например, Пользователь зарегистрирован и находится на странице входа..."
-                    value={preConditions}
-                    onChange={(e) => setPreConditions(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-indigo-500 resize-none"
-                  />
-                </div>
 
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300">Постусловия (Post-Conditions)</label>
-                  <textarea
-                    rows={2}
-                    placeholder="например, Создана сессионная cookie и выполнен редирект в личный кабинет..."
-                    value={postConditions}
-                    onChange={(e) => setPostConditions(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-indigo-500 resize-none"
-                  />
-                </div>
-              </div>
-
-              {/* Dynamic Ordered Test Steps with Drag & Drop */}
-              <div className="space-y-2.5 pt-1">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-indigo-500" />
-                    Шаги тестирования ({steps.length})
-                  </label>
-
-                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => {
                         setSharedModalMode('steps');
                         setIsSharedModalOpen(true);
                       }}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-600/20 dark:text-indigo-300 dark:border-indigo-500/30 hover:bg-indigo-100 text-xs font-medium transition-colors"
-                      title="Выбрать существующий тест-кейс и вставить его шаги"
+                      className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 dark:bg-[#23262b] dark:hover:bg-[#2c3036] text-slate-700 dark:text-slate-300 text-[11px] font-medium transition-colors cursor-pointer"
                     >
-                      <Sparkles className="w-3 h-3 text-indigo-500 dark:text-indigo-400" />
-                      Вставить общие шаги
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={addStep}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700 text-xs font-medium transition-colors"
-                    >
-                      <Plus className="w-3 h-3" />
-                      Добавить шаг
+                      <Sparkles className="w-3 h-3 text-blue-500" />
+                      <span>Вставить общие шаги</span>
                     </button>
                   </div>
-                </div>
 
-                <div className="space-y-2">
-                  {steps.map((step, index) => {
-                    const isSharedStep = !!step.sharedTestCaseId;
-                    const isExpanded = expandedSharedStepIndices.includes(index);
-                    const subSteps = step.sharedTestCase?.steps || [];
+                  {isStepsOpen && (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-[36px_1fr_1fr_72px] gap-2 px-2 text-[11px] text-slate-400">
+                        <span />
+                        <span>Действие</span>
+                        <span>Ожидаемый результат</span>
+                        <span />
+                      </div>
 
-                    return (
-                      <div
-                        key={index}
-                        draggable
-                        onDragStart={() => handleDragStart(index)}
-                        onDragOver={(e) => handleDragOver(e, index)}
-                        onDragEnd={handleDragEnd}
-                        className={cn(
-                          'p-2.5 rounded-xl border transition-all space-y-1.5 group',
-                          isSharedStep
-                            ? 'bg-indigo-50/50 dark:bg-indigo-950/20 border-indigo-200 dark:border-indigo-800/40 shadow-2xs'
-                            : 'bg-white dark:bg-[#0e1422] border-slate-200/90 dark:border-slate-800/80',
-                          draggedIndex === index && 'opacity-40 border-indigo-500 scale-[0.99]',
-                        )}
-                      >
-                        <div className="flex items-start gap-2">
+                      {steps.map((step, idx) => {
+                        const isSharedStep = !!step.sharedTestCaseId;
+                        const isExpanded = expandedSharedStepIndices.includes(idx);
+
+                        return (
                           <div
-                            className="cursor-grab active:cursor-grabbing p-1 text-slate-400 hover:text-slate-600 mt-1 shrink-0"
-                            title="Перетащите для изменения порядка шагов"
-                          >
-                            <GripVertical className="w-3.5 h-3.5" />
-                          </div>
-
-                          <div
+                            key={idx}
+                            draggable
+                            onDragStart={() => handleDragStart(idx)}
+                            onDragOver={(e) => handleDragOver(e, idx)}
+                            onDragEnd={handleDragEnd}
                             className={cn(
-                              'w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 mt-1',
+                              'rounded border p-2 transition-colors',
                               isSharedStep
-                                ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300'
-                                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400',
+                                ? 'bg-blue-50/40 dark:bg-blue-950/15 border-blue-200 dark:border-blue-800/50'
+                                : 'bg-slate-50/70 dark:bg-[#181a1d] border-slate-200 dark:border-slate-800',
+                              draggedIndex === idx && 'opacity-50',
                             )}
                           >
-                            {index + 1}
-                          </div>
+                            <div className="grid grid-cols-[36px_1fr_1fr_72px] items-start gap-2">
+                              <div className="flex items-center gap-1 pt-1.5 text-slate-400 cursor-grab">
+                                <GripVertical className="w-3.5 h-3.5" />
+                                <span className="text-[11px] font-mono">{idx + 1}</span>
+                              </div>
 
-                          <div className="flex-1 space-y-1.5">
-                            {isSharedStep && (
-                              <div className="flex items-center justify-between text-[11px] text-indigo-700 dark:text-indigo-300">
-                                <span className="flex items-center gap-1 font-bold uppercase tracking-wider text-[9px]">
-                                  <Sparkles className="w-2.5 h-2.5 text-indigo-500" />
-                                  Модуль общих шагов
-                                </span>
+                              <textarea
+                                rows={2}
+                                placeholder="Действие..."
+                                value={step.action}
+                                onChange={(e) => updateStep(idx, 'action', e.target.value)}
+                                className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#141619] border border-slate-200 dark:border-slate-700/80 text-xs text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-blue-500 resize-y"
+                              />
+                              <textarea
+                                rows={2}
+                                placeholder="Ожидаемый результат..."
+                                value={step.expectedResult}
+                                onChange={(e) => updateStep(idx, 'expectedResult', e.target.value)}
+                                className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#141619] border border-slate-200 dark:border-slate-700/80 text-xs text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-blue-500 resize-y"
+                              />
 
-                                <div className="flex items-center gap-2">
-                                  {subSteps.length > 0 && (
+                              <div className="flex items-center justify-end gap-1 pt-1">
+                                {isSharedStep && (
+                                  <>
                                     <button
                                       type="button"
-                                      onClick={() => toggleSharedStepExpand(index)}
-                                      className="text-indigo-600 dark:text-indigo-400 hover:underline transition-colors inline-flex items-center gap-0.5 text-[10px]"
+                                      onClick={() => toggleSharedStepExpand(idx)}
+                                      title="Показать вложенные шаги"
+                                      className="p-1 rounded text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-950/40 cursor-pointer"
                                     >
-                                      {isExpanded ? (
-                                        <>
-                                          <ChevronDown className="w-3 h-3" /> Скрыть ({subSteps.length})
-                                        </>
-                                      ) : (
-                                        <>
-                                          <ChevronRight className="w-3 h-3" /> Показать ({subSteps.length})
-                                        </>
-                                      )}
+                                      {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
                                     </button>
-                                  )}
+                                    <button
+                                      type="button"
+                                      onClick={() => unpackSharedStep(idx)}
+                                      title="Отвязать и распаковать шаги"
+                                      className="p-1 rounded text-slate-400 hover:text-amber-500 cursor-pointer"
+                                    >
+                                      <Unlink className="w-3.5 h-3.5" />
+                                    </button>
+                                  </>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => cloneStep(idx)}
+                                  title="Дублировать шаг"
+                                  className="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => removeStep(idx)}
+                                  disabled={steps.length <= 1}
+                                  title="Удалить шаг"
+                                  className="p-1 rounded text-slate-400 hover:text-rose-500 disabled:opacity-30 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
 
-                                  <button
-                                    type="button"
-                                    onClick={() => unpackSharedStep(index)}
-                                    title="Развернуть в обычные редактируемые шаги"
-                                    className="text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 transition-colors inline-flex items-center gap-0.5 text-[10px]"
-                                  >
-                                    <Unlink className="w-3 h-3" /> Развернуть
-                                  </button>
-                                </div>
+                            {isSharedStep && isExpanded && step.sharedTestCase?.steps && (
+                              <div className="mt-2 ml-9 pl-3 border-l-2 border-blue-400/40 space-y-1">
+                                {step.sharedTestCase.steps.map((sub: any, sIdx: number) => (
+                                  <div key={sIdx} className="text-[11px] text-slate-500 dark:text-slate-400 grid grid-cols-2 gap-2">
+                                    <span>{sIdx + 1}. {sub.action}</span>
+                                    <span className="text-slate-400">{sub.expectedResult}</span>
+                                  </div>
+                                ))}
                               </div>
                             )}
-
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                              <div>
-                                <input
-                                  type="text"
-                                  required
-                                  placeholder="Действие (например, Нажать кнопку «Войти»)"
-                                  value={step.action}
-                                  onChange={(e) => updateStep(index, 'action', e.target.value)}
-                                  className={cn(
-                                    'w-full px-2.5 py-1.5 rounded-lg border text-xs focus:outline-none transition-colors',
-                                    isSharedStep
-                                      ? 'bg-white dark:bg-slate-900 border-indigo-200 dark:border-indigo-800 text-indigo-900 dark:text-indigo-100 font-medium'
-                                      : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:border-indigo-500',
-                                  )}
-                                />
-                              </div>
-                              <div>
-                                <input
-                                  type="text"
-                                  required
-                                  placeholder="Ожидаемый результат (например, Открыта форма входа)"
-                                  value={step.expectedResult}
-                                  onChange={(e) => updateStep(index, 'expectedResult', e.target.value)}
-                                  className={cn(
-                                    'w-full px-2.5 py-1.5 rounded-lg border text-xs focus:outline-none transition-colors',
-                                    isSharedStep
-                                      ? 'bg-white dark:bg-slate-900 border-indigo-200 dark:border-indigo-800 text-indigo-900 dark:text-indigo-200'
-                                      : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:border-indigo-500',
-                                  )}
-                                />
-                              </div>
-                            </div>
                           </div>
+                        );
+                      })}
 
-                          <div className="flex items-center gap-0.5 shrink-0 mt-1">
-                            <button
-                              type="button"
-                              onClick={() => cloneStep(index)}
-                              title="Дублировать шаг"
-                              className="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
-                            >
-                              <Copy className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => removeStep(index)}
-                              disabled={steps.length <= 1}
-                              title="Удалить шаг"
-                              className="p-1 rounded text-slate-400 hover:text-rose-500 disabled:opacity-30 transition-colors"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Accordion view for nested steps */}
-                        {isSharedStep && isExpanded && subSteps.length > 0 && (
-                          <div className="ml-8 p-2 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-indigo-100 dark:border-indigo-900/40 space-y-1">
-                            <div className="text-[9px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider mb-0.5">
-                              Вложенные шаги из «{step.sharedTestCase?.title || 'Общего кейса'}»:
-                            </div>
-                            {subSteps.map((sub: any, sIdx: number) => (
-                              <div key={sub.id || sIdx} className="text-[11px] text-slate-700 dark:text-slate-300 flex items-start gap-1.5 py-0.5">
-                                <span className="text-slate-400 font-mono text-[10px]">{sIdx + 1}.</span>
-                                <div>
-                                  <span className="font-medium">{sub.action}</span>
-                                  <span className="text-slate-400 mx-1">&rarr;</span>
-                                  <span className="text-slate-500 dark:text-slate-400">{sub.expectedResult}</span>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                      <button
+                        type="button"
+                        onClick={addStep}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-slate-100 hover:bg-slate-200 dark:bg-[#23262b] dark:hover:bg-[#2c3036] text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Добавить</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
-              </div>
 
-              {/* Sticky Submit Footer */}
-              <div className="pt-3 border-t border-slate-200/90 dark:border-slate-800/90 flex items-center justify-end gap-2.5 sticky bottom-0 bg-white/95 dark:bg-[#0c101c]/95 backdrop-blur pb-1">
+                {/* ПОСТУСЛОВИЯ ТЕСТА */}
+                {renderSimpleStepSection(
+                  'Постусловия теста',
+                  postSteps,
+                  setPostSteps,
+                  isPostOpen,
+                  setIsPostOpen,
+                )}
+              </>
+            )}
+          </div>
+
+          {/* Right Metadata Sidebar (Test IT style) */}
+          <div className="w-full lg:w-80 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-[#111318] p-5 overflow-y-auto space-y-4 text-xs shrink-0">
+            {/* Версия (Test IT dropdown) */}
+            <div className="grid grid-cols-[100px_1fr] items-center gap-2">
+              <label className="text-slate-500 dark:text-slate-400">Версия</label>
+              <div className="relative">
+                {(() => {
+                  const activeVerObj = versions.find((v) => v.version === selectedVersionNumber);
+                  const authorName = activeVerObj?.changedBy?.name || 'Система';
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setIsVersionDropdownOpen(!isVersionDropdownOpen)}
+                        className={cn(
+                          'w-full flex items-center justify-between px-2.5 py-1.5 rounded bg-white dark:bg-[#141619] border transition-colors cursor-pointer gap-2',
+                          isVersionDropdownOpen
+                            ? 'border-blue-500'
+                            : 'border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-600',
+                        )}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="px-2 py-0.5 rounded border border-blue-500/70 bg-blue-500/10 text-blue-500 dark:text-blue-400 font-mono font-semibold text-[11px] shrink-0">
+                            v{selectedVersionNumber}
+                          </span>
+                          <span className="text-xs text-slate-700 dark:text-slate-200 truncate">
+                            {authorName}
+                          </span>
+                        </div>
+                        <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      </button>
+
+                      {isVersionDropdownOpen && (
+                        <div className="absolute left-0 right-0 top-full mt-1 rounded bg-white dark:bg-[#181a1d] border border-slate-200 dark:border-slate-700 shadow-xl z-30 py-1 max-h-56 overflow-y-auto">
+                          {versions.length === 0 ? (
+                            <div className="px-3 py-2 text-[11px] text-slate-400">
+                              v{version} (текущая)
+                            </div>
+                          ) : (
+                            versions.map((v: any) => {
+                              const vAuthorName = v.changedBy?.name || 'Система';
+                              const isSelected = v.version === selectedVersionNumber;
+                              return (
+                                <button
+                                  key={v.id}
+                                  type="button"
+                                  onClick={() => handleSelectVersion(v)}
+                                  title={`${vAuthorName} • ${new Date(v.createdAt).toLocaleString('ru-RU')}`}
+                                  className={cn(
+                                    'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left transition-colors cursor-pointer',
+                                    isSelected
+                                      ? 'bg-slate-100 dark:bg-[#23262b]'
+                                      : 'hover:bg-slate-50 dark:hover:bg-[#202328]',
+                                  )}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className="px-2 py-0.5 rounded border border-blue-500/70 bg-blue-500/10 text-blue-500 dark:text-blue-400 font-mono font-semibold text-[11px] shrink-0">
+                                      v{v.version}
+                                    </span>
+                                    <span className="text-xs text-slate-700 dark:text-slate-200 truncate">
+                                      {vAuthorName}
+                                    </span>
+                                  </div>
+                                  <span className="text-[10px] text-slate-400 shrink-0">
+                                    {v.version === version ? 'актуальная' : new Date(v.createdAt).toLocaleDateString('ru-RU')}
+                                  </span>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            </div>
+            {/* Теги */}
+            <div className="space-y-1.5">
+              <label className="text-slate-500 dark:text-slate-400 block">Теги</label>
+              <div className="flex flex-wrap gap-1.5">
+                {availableTags.map((tag) => {
+                  const active = selectedTagIds.includes(tag.id);
+                  return (
+                    <button
+                      key={tag.id}
+                      type="button"
+                      onClick={() => toggleTag(tag.id)}
+                      className={cn(
+                        'px-2 py-0.5 rounded text-[11px] border transition-colors flex items-center gap-1 cursor-pointer',
+                        active
+                          ? 'bg-blue-600/15 border-blue-500 text-blue-600 dark:text-blue-300 font-medium'
+                          : 'bg-white dark:bg-[#141619] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400',
+                      )}
+                    >
+                      <TagIcon className="w-2.5 h-2.5" />
+                      <span>{tag.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex gap-1.5 pt-1">
+                <input
+                  type="text"
+                  placeholder="Новый тег..."
+                  value={newTagName}
+                  onChange={(e) => setNewTagName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleCreateTag();
+                    }
+                  }}
+                  className="flex-1 px-2.5 py-1 rounded bg-white dark:bg-[#141619] border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-blue-500"
+                />
                 <button
                   type="button"
-                  onClick={closeEditor}
-                  className="px-3.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  onClick={handleCreateTag}
+                  className="px-2.5 py-1 rounded bg-slate-200 dark:bg-[#23262b] text-slate-700 dark:text-slate-200 hover:bg-slate-300 dark:hover:bg-[#2c3036] cursor-pointer"
                 >
-                  Отмена
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSaving}
-                  className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold shadow-xs transition-all flex items-center gap-1.5"
-                >
-                  {isSaving ? 'Сохранение...' : editingTestCaseId ? 'Сохранить изменения' : 'Создать тест-кейс'}
+                  +
                 </button>
               </div>
-            </form>
-          )}
+            </div>
+
+            {/* Секция */}
+            <div className="grid grid-cols-[100px_1fr] items-center gap-2">
+              <label className="text-slate-500 dark:text-slate-400">Секция</label>
+              <select
+                value={suiteId}
+                onChange={(e) => setSuiteId(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#141619] border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-blue-500"
+              >
+                <option value="">Без папки</option>
+                {availableSuites.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Приоритет */}
+            <div className="grid grid-cols-[100px_1fr] items-center gap-2">
+              <label className="text-slate-500 dark:text-slate-400">Приоритет</label>
+              <select
+                value={priority}
+                onChange={(e) => setPriority(e.target.value as any)}
+                className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#141619] border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-blue-500"
+              >
+                <option value="LOW">Низкий</option>
+                <option value="MEDIUM">Средний</option>
+                <option value="HIGH">Высокий</option>
+                <option value="CRITICAL">Критический</option>
+              </select>
+            </div>
+
+            {/* Статус */}
+            <div className="grid grid-cols-[100px_1fr] items-center gap-2">
+              <label className="text-slate-500 dark:text-slate-400">Статус</label>
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value as TestCaseStatusType)}
+                className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#141619] border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-blue-500"
+              >
+                <option value="ACTIVE">Активный</option>
+                <option value="READY">Готов</option>
+                <option value="NOT_READY">Не готов</option>
+                <option value="NEEDS_WORK">Требуется доработка</option>
+                <option value="DRAFT">Черновик</option>
+                <option value="DEPRECATED">Устаревший</option>
+              </select>
+            </div>
+
+            {/* Продолжительность */}
+            <div className="grid grid-cols-[100px_1fr] items-center gap-2">
+              <label className="text-slate-500 dark:text-slate-400">Продолжит.</label>
+              <input
+                type="text"
+                placeholder="10m"
+                value={duration}
+                onChange={(e) => setDuration(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#141619] border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-blue-500"
+              />
+            </div>
+
+            {/* Описание */}
+            <div className="space-y-1.5">
+              <label className="text-slate-500 dark:text-slate-400 block">Описание</label>
+              <textarea
+                rows={3}
+                placeholder="Введите описание"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#141619] border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-blue-500 resize-y"
+              />
+            </div>
+
+            {/* Общий тест-кейс */}
+            <label className="flex items-start gap-2 pt-2 border-t border-slate-200 dark:border-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isShared}
+                onChange={(e) => setIsShared(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300 dark:border-slate-600 text-blue-600"
+              />
+              <div>
+                <div className="font-medium text-slate-700 dark:text-slate-200 flex items-center gap-1">
+                  <Sparkles className="w-3 h-3 text-blue-500" />
+                  <span>Общий тест-кейс</span>
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  Доступен для вставки как шаблон шагов в другие кейсы
+                </div>
+              </div>
+            </label>
+          </div>
         </div>
       </div>
 
@@ -777,10 +1138,10 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
       {currentProject?.id && (
         <SharedStepsModal
           isOpen={isSharedModalOpen}
-          onClose={() => setIsSharedModalOpen(false)}
           projectId={currentProject.id}
           currentTestCaseId={editingTestCaseId}
           mode={sharedModalMode}
+          onClose={() => setIsSharedModalOpen(false)}
           onSelectForPreconditions={handlePreconditionsInsert}
           onSelectForSteps={handleStepsInsert}
         />

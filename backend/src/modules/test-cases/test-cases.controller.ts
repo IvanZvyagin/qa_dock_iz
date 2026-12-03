@@ -7,6 +7,7 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { TestCasesService } from './test-cases.service';
@@ -24,8 +25,9 @@ export class TestCasesController {
   async create(
     @Param('projectId') projectId: string,
     @Body() dto: CreateTestCaseDto,
+    @Req() req: any,
   ) {
-    return this.testCasesService.create(projectId, dto);
+    return this.testCasesService.create(projectId, dto, req.user?.id);
   }
 
   @Get()
@@ -49,8 +51,9 @@ export class TestCasesController {
     @Param('projectId') projectId: string,
     @Param('id') id: string,
     @Body() dto: UpdateTestCaseDto,
+    @Req() req: any,
   ) {
-    return this.testCasesService.update(projectId, id, dto);
+    return this.testCasesService.update(projectId, id, dto, req.user?.id);
   }
 
   @Delete(':id')

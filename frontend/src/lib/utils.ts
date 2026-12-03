@@ -42,6 +42,12 @@ export function getStatusColor(status: string) {
       return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/40';
     case 'ACTIVE':
       return 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-500/20 dark:text-indigo-300 dark:border-indigo-500/40';
+    case 'READY':
+      return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/40';
+    case 'NOT_READY':
+      return 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-500/20 dark:text-slate-300 dark:border-slate-500/40';
+    case 'NEEDS_WORK':
+      return 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/40';
     case 'DRAFT':
       return 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-500/20 dark:text-slate-400 dark:border-slate-500/30';
     case 'DEPRECATED':
@@ -78,6 +84,12 @@ export function getStatusLabel(status?: string): string {
       return 'Заблокирован';
     case 'ACTIVE':
       return 'Активный';
+    case 'READY':
+      return 'Готов';
+    case 'NOT_READY':
+      return 'Не готов';
+    case 'NEEDS_WORK':
+      return 'Требуется доработка';
     case 'DRAFT':
       return 'Черновик';
     case 'DEPRECATED':

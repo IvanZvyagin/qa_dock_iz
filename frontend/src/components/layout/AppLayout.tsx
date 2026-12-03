@@ -90,7 +90,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
   return (
     <div className="flex h-screen bg-slate-50 dark:bg-[#070a11] text-slate-800 dark:text-slate-100 overflow-hidden select-none transition-colors duration-150">
       {/* Linear Minimalist Sidebar */}
-      <aside className="w-64 border-r border-slate-200/90 dark:border-slate-800/80 bg-white/95 dark:bg-[#0c101c] flex flex-col justify-between shrink-0 transition-colors duration-150 shadow-xs">
+      <aside className="w-64 border-r border-slate-200/90 dark:border-slate-800/80 bg-white/95 dark:bg-[#111318] flex flex-col justify-between shrink-0 transition-colors duration-150 shadow-xs">
         <div>
           {/* Brand Header */}
           <div className="h-14 flex items-center px-4 border-b border-slate-200/80 dark:border-slate-800/80 gap-3">
@@ -205,7 +205,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
         </div>
 
         {/* User Profile Footer */}
-        <div className="p-3 border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-50/50 dark:bg-[#090d16]/70">
+        <div className="p-3 border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-50/50 dark:bg-[#141619]">
           <div className="flex items-center justify-between">
             <div
               onClick={openAuthModal}
@@ -238,7 +238,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
       {/* Main Workspace Area */}
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden bg-slate-100/40 dark:bg-[#070a11]">
         {/* Top Header */}
-        <header className="h-14 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/80 dark:bg-[#0c101c]/80 backdrop-blur px-6 flex items-center justify-between shrink-0 transition-colors duration-150">
+        <header className="h-14 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/80 dark:bg-[#111318] backdrop-blur px-6 flex items-center justify-between shrink-0 transition-colors duration-150">
           <div className="flex items-center gap-2 text-xs">
             <span className="font-medium text-slate-500 dark:text-slate-400">{currentProject?.name || 'Рабочее пространство'}</span>
             <span className="text-slate-300 dark:text-slate-700">/</span>
@@ -270,7 +270,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
         </header>
 
         {/* Workspace Body */}
-        <div className="flex-1 overflow-y-auto p-5">
+        <div className={activeTab === 'test-cases' ? 'flex-1 min-h-0 overflow-hidden flex flex-col' : 'flex-1 overflow-y-auto p-5'}>
           {children}
         </div>
       </main>
