@@ -317,7 +317,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
       {/* Main Workspace Area */}
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden bg-slate-100/40 dark:bg-[#070a11]">
         {/* Top Header */}
-        <header className="h-14 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/80 dark:bg-[#111318] backdrop-blur px-6 flex items-center justify-between shrink-0 transition-colors duration-150">
+        <header className="relative z-30 h-14 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/80 dark:bg-[#111318] backdrop-blur px-6 flex items-center justify-between shrink-0 transition-colors duration-150">
           <div className="flex items-center gap-2 text-xs">
             <span className="font-medium text-slate-500 dark:text-slate-400">{currentProject?.name || 'Рабочее пространство'}</span>
             <span className="text-slate-300 dark:text-slate-700">/</span>
