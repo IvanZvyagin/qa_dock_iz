@@ -54,19 +54,16 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
       id: 'test-cases' as const,
       label: 'Тест-кейсы',
       icon: FileCheck2,
-      count: currentProject?._count?.testCases,
     },
     {
       id: 'test-plans' as const,
       label: 'Тест-планы',
       icon: ListTodo,
-      count: currentProject?._count?.testPlans,
     },
     {
       id: 'test-runs' as const,
       label: 'Тест-раны',
       icon: PlaySquare,
-      count: currentProject?._count?.testRuns,
     },
     {
       id: 'configurations' as const,
@@ -213,15 +210,6 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
                     <Icon className={`w-4 h-4 ${isActive ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400 dark:text-slate-500'}`} />
                     <span>{item.label}</span>
                   </div>
-                  {item.count !== undefined && (
-                    <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-semibold ${
-                      isActive
-                        ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300'
-                        : 'bg-slate-100 text-slate-500 dark:bg-slate-800/80 dark:text-slate-400'
-                    }`}>
-                      {item.count}
-                    </span>
-                  )}
                 </button>
               );
             })}
