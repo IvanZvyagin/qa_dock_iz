@@ -1,6 +1,6 @@
 import { IsArray, IsBooleanString, IsEnum, IsIn, IsInt, IsOptional, IsString, Min } from 'class-validator';
 import { Type } from 'class-transformer';
-import { Priority, TestCaseStatus } from '@prisma/client';
+import { Priority, TestCaseStatus, WorkItemType } from '@prisma/client';
 
 export class FilterTestCaseDto {
   @IsOptional()
@@ -14,6 +14,14 @@ export class FilterTestCaseDto {
   @IsOptional()
   @IsEnum(TestCaseStatus)
   status?: TestCaseStatus;
+
+  @IsOptional()
+  @IsEnum(WorkItemType)
+  workItemType?: WorkItemType;
+
+  @IsOptional()
+  @IsBooleanString()
+  withoutLinks?: string;
 
   @IsOptional()
   @IsBooleanString()
@@ -68,6 +76,14 @@ export class BulkActionDto {
   @IsOptional()
   @IsEnum(TestCaseStatus)
   status?: TestCaseStatus;
+
+  @IsOptional()
+  @IsEnum(WorkItemType)
+  workItemType?: WorkItemType;
+
+  @IsOptional()
+  @IsBooleanString()
+  withoutLinks?: string;
 
   @IsOptional()
   @IsString()

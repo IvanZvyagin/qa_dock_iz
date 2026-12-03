@@ -119,6 +119,22 @@ export class TestCasesService {
       where.status = filter.status;
     }
 
+    if (filter.workItemType) {
+      where.workItemType = filter.workItemType;
+    }
+
+    if (filter.withoutLinks === 'true') {
+      where.AND = [
+        ...(Array.isArray(where.AND) ? where.AND : []),
+        {
+          OR: [
+            { links: { equals: Prisma.DbNull } },
+            { links: { equals: [] } },
+          ],
+        },
+      ];
+    }
+
     if (filter.isAutomated !== undefined) {
       where.isAutomated = filter.isAutomated === 'true';
     }
@@ -224,6 +240,16 @@ export class TestCasesService {
               select: { id: true, name: true },
             },
           },
+        },
+        attachments: {
+          select: {
+            id: true,
+            fileName: true,
+            mimeType: true,
+            size: true,
+            createdAt: true,
+          },
+          orderBy: { createdAt: 'desc' },
         },
         project: {
           select: { id: true, name: true, key: true },
@@ -414,5 +440,51 @@ export class TestCasesService {
       default:
         throw new BadRequestException(`Unknown bulk action: ${action}`);
     }
+  }
+
+  async addAttachment(
+    projectId: string,
+    testCaseId: string,
+    body: { fileName: string; mimeType: string; size: number; contentBase64: string },
+  ) {
+    await this.findOne(projectId, testCaseId);
+    if (!body.fileName || !body.contentBase64) {
+      throw new BadRequestException('fileName and contentBase64 are required');
+    }
+    return this.prisma.attachment.create({
+      data: {
+        testCaseId,
+        fileName: body.fileName,
+        mimeType: body.mimeType || 'application/octet-stream',
+        size: body.size || 0,
+        contentBase64: body.contentBase64,
+      },
+      select: {
+        id: true,
+        fileName: true,
+        mimeType: true,
+        size: true,
+        createdAt: true,
+      },
+    });
+  }
+
+  async getAttachment(projectId: string, testCaseId: string, attachmentId: string) {
+    await this.findOne(projectId, testCaseId);
+    const att = await this.prisma.attachment.findFirst({
+      where: { id: attachmentId, testCaseId },
+    });
+    if (!att) {
+      throw new NotFoundException(`Attachment ${attachmentId} not found`);
+    }
+    return att;
+  }
+
+  async deleteAttachment(projectId: string, testCaseId: string, attachmentId: string) {
+    await this.findOne(projectId, testCaseId);
+    await this.prisma.attachment.deleteMany({
+      where: { id: attachmentId, testCaseId },
+    });
+    return { success: true };
   }
 }

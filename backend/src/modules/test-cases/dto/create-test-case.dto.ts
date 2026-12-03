@@ -9,7 +9,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { Priority, TestCaseStatus } from '@prisma/client';
+import { Priority, TestCaseStatus, WorkItemType } from '@prisma/client';
 import { TestStepDto } from './test-step.dto';
 
 export class CreateTestCaseDto {
@@ -42,8 +42,20 @@ export class CreateTestCaseDto {
   status?: TestCaseStatus;
 
   @IsOptional()
+  @IsEnum(WorkItemType)
+  workItemType?: WorkItemType;
+
+  @IsOptional()
   @IsString()
   duration?: string;
+
+  @IsOptional()
+  @IsArray()
+  links?: any[];
+
+  @IsOptional()
+  @IsArray()
+  parameters?: any[];
 
   @IsOptional()
   @IsBoolean()

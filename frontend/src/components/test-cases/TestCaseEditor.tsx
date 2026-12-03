@@ -15,10 +15,16 @@ import {
   FileText,
   Link2,
   History,
+  Paperclip,
+  Activity,
+  ExternalLink,
+  Download,
+  Upload,
+  Info,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { api } from '../../lib/api';
-import { cn, getPriorityLabel, getStatusLabel } from '../../lib/utils';
+import { cn, getPriorityLabel, getStatusLabel, getStatusColor } from '../../lib/utils';
 import { SharedStepsModal, TestCaseItem } from './SharedStepsModal';
 import { useToast } from '../ui/Toast';
 
@@ -35,6 +41,29 @@ interface SimpleStep {
   action: string;
   expectedResult: string;
 }
+
+interface CaseLink {
+  id: string;
+  type: 'Related' | 'Blocked by' | 'Defect' | 'Requirement';
+  title: string;
+  url: string;
+}
+
+interface CaseParameter {
+  id: string;
+  name: string;
+  values: string;
+}
+
+interface CaseAttachment {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  createdAt: string;
+}
+
+type WorkItemType = 'TEST_CASE' | 'CHECKLIST' | 'SHARED_STEP';
 
 interface Tag {
   id: string;
@@ -80,16 +109,28 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
   const { currentProject, editingTestCaseId, closeEditor } = useAppStore();
   const toast = useToast();
 
-  const [activeSectionTab, setActiveSectionTab] = useState<'description' | 'changes' | 'automation'>('description');
+  const [activeSectionTab, setActiveSectionTab] = useState<
+    'description' | 'results' | 'changes' | 'attachments' | 'links' | 'automation'
+  >('description');
   const [isPreOpen, setIsPreOpen] = useState(true);
   const [isStepsOpen, setIsStepsOpen] = useState(true);
   const [isPostOpen, setIsPostOpen] = useState(true);
+  const [isParamsOpen, setIsParamsOpen] = useState(true);
 
   const [numericId, setNumericId] = useState<number | null>(null);
   const [version, setVersion] = useState<number>(1);
   const [selectedVersionNumber, setSelectedVersionNumber] = useState<number>(1);
   const [isVersionDropdownOpen, setIsVersionDropdownOpen] = useState(false);
   const [versions, setVersions] = useState<any[]>([]);
+  const [testResults, setTestResults] = useState<any[]>([]);
+  const [attachments, setAttachments] = useState<CaseAttachment[]>([]);
+  const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
+  const [links, setLinks] = useState<CaseLink[]>([]);
+  const [newLinkType, setNewLinkType] = useState<CaseLink['type']>('Related');
+  const [newLinkTitle, setNewLinkTitle] = useState('');
+  const [newLinkUrl, setNewLinkUrl] = useState('');
+  const [parameters, setParameters] = useState<CaseParameter[]>([]);
+  const [workItemType, setWorkItemType] = useState<WorkItemType>('TEST_CASE');
   const [title, setTitle] = useState('');
   const [suiteId, setSuiteId] = useState<string>(defaultSuiteId || '');
   const [availableSuites, setAvailableSuites] = useState<{ id: string; name: string }[]>([]);
@@ -142,6 +183,11 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
           setVersion(tc.version ?? 1);
           setSelectedVersionNumber(tc.version ?? 1);
           setVersions(tc.versions || []);
+          setTestResults(tc.testResults || []);
+          setAttachments(tc.attachments || []);
+          setLinks(Array.isArray(tc.links) ? tc.links : []);
+          setParameters(Array.isArray(tc.parameters) ? tc.parameters : []);
+          setWorkItemType(tc.workItemType || (tc.isShared ? 'SHARED_STEP' : 'TEST_CASE'));
           setTitle(tc.title || '');
           setSuiteId(tc.suiteId || '');
           setDescription(tc.description || '');
@@ -173,6 +219,11 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
     setDuration('10m');
     setIsAutomated(false);
     setIsShared(false);
+    setWorkItemType('TEST_CASE');
+    setLinks([]);
+    setParameters([]);
+    setAttachments([]);
+    setTestResults([]);
     setAutomationId('');
     setSelectedTagIds([]);
     setSteps([
@@ -369,6 +420,106 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
     }
   };
 
+  const handleAddLink = () => {
+    if (!newLinkUrl.trim()) return;
+    setLinks((prev) => [
+      ...prev,
+      {
+        id: Date.now().toString(),
+        type: newLinkType,
+        title: newLinkTitle.trim() || newLinkUrl.trim(),
+        url: newLinkUrl.trim(),
+      },
+    ]);
+    setNewLinkTitle('');
+    setNewLinkUrl('');
+  };
+
+  const handleRemoveLink = (id: string) => {
+    setLinks((prev) => prev.filter((l) => l.id !== id));
+  };
+
+  const handleAddParameter = () => {
+    setParameters((prev) => [
+      ...prev,
+      { id: Date.now().toString(), name: '', values: '' },
+    ]);
+  };
+
+  const handleUpdateParameter = (id: string, field: 'name' | 'values', val: string) => {
+    setParameters((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, [field]: val } : p)),
+    );
+  };
+
+  const handleRemoveParameter = (id: string) => {
+    setParameters((prev) => prev.filter((p) => p.id !== id));
+  };
+
+  const handleUploadAttachment = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !editingTestCaseId || !currentProject?.id) return;
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('Файл слишком большой', 'Максимальный размер вложения — 5 МБ');
+      return;
+    }
+    setIsUploadingAttachment(true);
+    try {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const base64 = String(reader.result || '');
+        const res = await api.post(
+          `/projects/${currentProject.id}/test-cases/${editingTestCaseId}/attachments`,
+          {
+            fileName: file.name,
+            mimeType: file.type || 'application/octet-stream',
+            size: file.size,
+            contentBase64: base64,
+          },
+        );
+        setAttachments((prev) => [res.data, ...prev]);
+        toast.success('Файл загружен', file.name);
+        setIsUploadingAttachment(false);
+      };
+      reader.readAsDataURL(file);
+    } catch (err: any) {
+      toast.error('Ошибка загрузки', err.response?.data?.message || err.message);
+      setIsUploadingAttachment(false);
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleDownloadAttachment = async (att: CaseAttachment) => {
+    if (!editingTestCaseId || !currentProject?.id) return;
+    try {
+      const res = await api.get(
+        `/projects/${currentProject.id}/test-cases/${editingTestCaseId}/attachments/${att.id}`,
+      );
+      const link = document.createElement('a');
+      link.href = res.data.contentBase64;
+      link.download = att.fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (err: any) {
+      toast.error('Ошибка скачивания', err.response?.data?.message || err.message);
+    }
+  };
+
+  const handleDeleteAttachment = async (attId: string) => {
+    if (!editingTestCaseId || !currentProject?.id) return;
+    try {
+      await api.delete(
+        `/projects/${currentProject.id}/test-cases/${editingTestCaseId}/attachments/${attId}`,
+      );
+      setAttachments((prev) => prev.filter((a) => a.id !== attId));
+      toast.success('Вложение удалено', 'Файл удалён из тест-кейса');
+    } catch (err: any) {
+      toast.error('Ошибка удаления', err.response?.data?.message || err.message);
+    }
+  };
+
   const AUTOMATION_ID_REGEX = /^[a-zA-Z0-9._\-/:#]{3,200}$/;
   const isAutomationIdInvalid =
     isAutomated && automationId.trim().length > 0 && !AUTOMATION_ID_REGEX.test(automationId.trim());
@@ -414,9 +565,12 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
       postConditions: serializeConditionSteps(postSteps),
       priority,
       status,
+      workItemType,
       duration: duration.trim() || undefined,
+      links,
+      parameters,
       isAutomated,
-      isShared,
+      isShared: workItemType === 'SHARED_STEP' ? true : isShared,
       automationId: isAutomated && automationId.trim() ? automationId.trim() : undefined,
       tagIds: selectedTagIds,
       steps: validSteps.length > 0 ? validSteps : undefined,
@@ -599,12 +753,12 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
         {/* 3-Column Body */}
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
           {/* Left Navigation Tabs */}
-          <div className="w-full lg:w-52 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-[#111318] p-2.5 flex lg:flex-col gap-1 shrink-0">
+          <div className="w-full lg:w-52 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-[#111318] p-2.5 flex lg:flex-col gap-1 shrink-0 overflow-x-auto">
             <button
               type="button"
               onClick={() => setActiveSectionTab('description')}
               className={cn(
-                'flex items-center gap-2 px-3 py-2 rounded text-xs font-medium transition-colors text-left cursor-pointer',
+                'flex items-center gap-2 px-3 py-2 rounded text-xs font-medium transition-colors text-left cursor-pointer shrink-0',
                 activeSectionTab === 'description'
                   ? 'bg-blue-50 text-blue-700 dark:bg-blue-600/20 dark:text-blue-300'
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60',
@@ -616,23 +770,93 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
 
             <button
               type="button"
+              onClick={() => setActiveSectionTab('results')}
+              className={cn(
+                'flex items-center justify-between gap-2 px-3 py-2 rounded text-xs font-medium transition-colors text-left cursor-pointer shrink-0',
+                activeSectionTab === 'results'
+                  ? 'bg-blue-50 text-blue-700 dark:bg-blue-600/20 dark:text-blue-300'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60',
+              )}
+            >
+              <span className="flex items-center gap-2">
+                <Activity className="w-3.5 h-3.5" />
+                <span>История результатов</span>
+              </span>
+              {testResults.length > 0 && (
+                <span className="text-[10px] font-mono px-1.5 rounded bg-slate-200/70 dark:bg-[#23262b]">
+                  {testResults.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveSectionTab('changes')}
               className={cn(
-                'flex items-center gap-2 px-3 py-2 rounded text-xs font-medium transition-colors text-left cursor-pointer',
+                'flex items-center justify-between gap-2 px-3 py-2 rounded text-xs font-medium transition-colors text-left cursor-pointer shrink-0',
                 activeSectionTab === 'changes'
                   ? 'bg-blue-50 text-blue-700 dark:bg-blue-600/20 dark:text-blue-300'
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60',
               )}
             >
-              <History className="w-3.5 h-3.5" />
-              <span>Изменения</span>
+              <span className="flex items-center gap-2">
+                <History className="w-3.5 h-3.5" />
+                <span>Изменения</span>
+              </span>
+              {versions.length > 0 && (
+                <span className="text-[10px] font-mono px-1.5 rounded bg-slate-200/70 dark:bg-[#23262b]">
+                  {versions.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSectionTab('attachments')}
+              className={cn(
+                'flex items-center justify-between gap-2 px-3 py-2 rounded text-xs font-medium transition-colors text-left cursor-pointer shrink-0',
+                activeSectionTab === 'attachments'
+                  ? 'bg-blue-50 text-blue-700 dark:bg-blue-600/20 dark:text-blue-300'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60',
+              )}
+            >
+              <span className="flex items-center gap-2">
+                <Paperclip className="w-3.5 h-3.5" />
+                <span>Вложения</span>
+              </span>
+              {attachments.length > 0 && (
+                <span className="text-[10px] font-mono px-1.5 rounded bg-slate-200/70 dark:bg-[#23262b]">
+                  {attachments.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSectionTab('links')}
+              className={cn(
+                'flex items-center justify-between gap-2 px-3 py-2 rounded text-xs font-medium transition-colors text-left cursor-pointer shrink-0',
+                activeSectionTab === 'links'
+                  ? 'bg-blue-50 text-blue-700 dark:bg-blue-600/20 dark:text-blue-300'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60',
+              )}
+            >
+              <span className="flex items-center gap-2">
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Ссылки</span>
+              </span>
+              {links.length > 0 && (
+                <span className="text-[10px] font-mono px-1.5 rounded bg-slate-200/70 dark:bg-[#23262b]">
+                  {links.length}
+                </span>
+              )}
             </button>
 
             <button
               type="button"
               onClick={() => setActiveSectionTab('automation')}
               className={cn(
-                'flex items-center gap-2 px-3 py-2 rounded text-xs font-medium transition-colors text-left cursor-pointer',
+                'flex items-center gap-2 px-3 py-2 rounded text-xs font-medium transition-colors text-left cursor-pointer shrink-0',
                 activeSectionTab === 'automation'
                   ? 'bg-blue-50 text-blue-700 dark:bg-blue-600/20 dark:text-blue-300'
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60',
@@ -647,49 +871,294 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
           <div className="flex-1 overflow-y-auto p-6 space-y-7 bg-white dark:bg-[#141619]">
             {isLoading ? (
               <div className="py-16 text-center text-xs text-slate-400">Загрузка тест-кейса...</div>
-            ) : activeSectionTab === 'changes' ? (
-              <div className="max-w-2xl space-y-4">
+            ) : activeSectionTab === 'results' ? (
+              <div className="w-full space-y-4">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  История версий тест-кейса
+                  История результатов прохождения
                 </h3>
-                {versions.length === 0 ? (
+                {testResults.length === 0 ? (
                   <div className="p-6 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#181a1d] text-xs text-slate-400 text-center">
-                    История изменений появится после сохранения тест-кейса.
+                    Этот тест-кейс ещё не запускался в тест-ранах.
                   </div>
                 ) : (
-                  <div className="space-y-2.5">
-                    {versions.map((v: any) => (
+                  <div className="space-y-2">
+                    {testResults.map((res: any) => (
                       <div
-                        key={v.id}
-                        className="p-3.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#181a1d] space-y-1.5 text-xs"
+                        key={res.id}
+                        className="p-3.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#181a1d] flex items-start justify-between gap-3 text-xs"
                       >
-                        <div className="flex items-center justify-between">
+                        <div className="space-y-1">
                           <div className="flex items-center gap-2">
-                            <span className="px-2 py-0.5 rounded bg-blue-600/15 text-blue-600 dark:text-blue-300 font-mono font-semibold text-[11px]">
-                              v{v.version}
+                            <span
+                              className={cn(
+                                'px-2 py-0.5 rounded text-[10px] font-semibold border',
+                                getStatusColor(res.status),
+                              )}
+                            >
+                              {getStatusLabel(res.status)}
                             </span>
                             <span className="font-medium text-slate-800 dark:text-slate-200">
-                              {v.title}
+                              {res.testRun?.title || 'Тест-ран'}
                             </span>
+                            {res.testRun?.environment && (
+                              <span className="px-1.5 py-0.2 rounded bg-slate-200/70 dark:bg-[#23262b] text-[10px] text-slate-500 dark:text-slate-400">
+                                {res.testRun.environment}
+                              </span>
+                            )}
                           </div>
-                          <span className="text-[11px] text-slate-400">
-                            {new Date(v.createdAt).toLocaleString('ru-RU')}
-                          </span>
+                          {res.errorMessage && (
+                            <div className="text-[11px] text-rose-500 font-mono">
+                              {res.errorMessage}
+                            </div>
+                          )}
                         </div>
-                        <div className="flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
-                          <span>Автор правки: {v.changedBy?.name || 'Система'}</span>
-                          <span>•</span>
-                          <span>Статус: {getStatusLabel(v.status)}</span>
-                          <span>•</span>
-                          <span>Приоритет: {getPriorityLabel(v.priority)}</span>
+                        <span className="text-[11px] text-slate-400 shrink-0">
+                          {new Date(res.createdAt).toLocaleString('ru-RU')}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : activeSectionTab === 'attachments' ? (
+              <div className="w-full space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Вложения ({attachments.length})
+                  </h3>
+                </div>
+
+                {editingTestCaseId ? (
+                  <label
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const file = e.dataTransfer.files?.[0];
+                      if (file) {
+                        const dt = new DataTransfer();
+                        dt.items.add(file);
+                        handleUploadAttachment({
+                          target: { files: dt.files, value: '' },
+                        } as any);
+                      }
+                    }}
+                    className="w-full flex flex-col items-center justify-center gap-2 py-10 px-6 rounded border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/40 dark:bg-[#181a1d]/60 hover:border-blue-500/70 hover:bg-blue-500/5 transition-colors cursor-pointer text-center"
+                  >
+                    <Paperclip className="w-6 h-6 text-blue-500" />
+                    <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                      {isUploadingAttachment ? 'Загрузка файла...' : 'Загрузка файлов'}
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      Перетащите файлы в эту область или просто нажмите на неё.
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      Максимальный размер файла — 5 МБ
+                    </div>
+                    <input
+                      type="file"
+                      className="hidden"
+                      disabled={isUploadingAttachment}
+                      onChange={handleUploadAttachment}
+                    />
+                  </label>
+                ) : (
+                  <div className="w-full py-10 px-6 rounded border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/40 dark:bg-[#181a1d]/60 text-xs text-slate-400 text-center">
+                    Сохраните тест-кейс, чтобы прикреплять файлы.
+                  </div>
+                )}
+
+                {attachments.length > 0 && (
+                  <div className="space-y-2">
+                    {attachments.map((att) => (
+                      <div
+                        key={att.id}
+                        className="p-3 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#181a1d] flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Paperclip className="w-4 h-4 text-blue-500 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                              {att.fileName}
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              {(att.size / 1024).toFixed(1)} КБ • {new Date(att.createdAt).toLocaleString('ru-RU')}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadAttachment(att)}
+                            title="Скачать"
+                            className="p-1.5 rounded text-slate-400 hover:text-blue-500 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteAttachment(att.id)}
+                            title="Удалить"
+                            className="p-1.5 rounded text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </div>
                     ))}
                   </div>
                 )}
               </div>
+            ) : activeSectionTab === 'links' ? (
+              <div className="w-full space-y-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Ссылки ({links.length})
+                </h3>
+
+                <div className="p-3.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#181a1d] grid grid-cols-1 sm:grid-cols-[130px_1fr_1fr_auto] gap-2 items-center">
+                  <select
+                    value={newLinkType}
+                    onChange={(e) => setNewLinkType(e.target.value as CaseLink['type'])}
+                    className="px-2.5 py-1.5 rounded bg-white dark:bg-[#141619] border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200"
+                  >
+                    <option value="Related">Related</option>
+                    <option value="Requirement">Requirement</option>
+                    <option value="Defect">Defect</option>
+                    <option value="Blocked by">Blocked by</option>
+                  </select>
+                  <input
+                    type="text"
+                    placeholder="Название ссылки"
+                    value={newLinkTitle}
+                    onChange={(e) => setNewLinkTitle(e.target.value)}
+                    className="px-2.5 py-1.5 rounded bg-white dark:bg-[#141619] border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200"
+                  />
+                  <input
+                    type="url"
+                    placeholder="https://..."
+                    value={newLinkUrl}
+                    onChange={(e) => setNewLinkUrl(e.target.value)}
+                    className="px-2.5 py-1.5 rounded bg-white dark:bg-[#141619] border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddLink}
+                    className="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium cursor-pointer"
+                  >
+                    Добавить
+                  </button>
+                </div>
+
+                {links.length === 0 ? (
+                  <div className="p-6 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#181a1d] text-xs text-slate-400 text-center">
+                    Ссылок пока нет.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {links.map((lnk) => (
+                      <div
+                        key={lnk.id}
+                        className="p-3 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#181a1d] flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="px-2 py-0.5 rounded bg-blue-600/15 text-blue-500 dark:text-blue-300 text-[10px] font-semibold shrink-0">
+                            {lnk.type}
+                          </span>
+                          <a
+                            href={lnk.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-medium text-blue-600 dark:text-blue-400 hover:underline truncate flex items-center gap-1"
+                          >
+                            <span className="truncate">{lnk.title}</span>
+                            <ExternalLink className="w-3 h-3 shrink-0" />
+                          </a>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveLink(lnk.id)}
+                          className="p-1 rounded text-slate-400 hover:text-rose-500 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : activeSectionTab === 'changes' ? (
+              <div className="w-full space-y-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Журнал изменений тест-кейса
+                </h3>
+                {versions.length === 0 ? (
+                  <div className="p-6 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#181a1d] text-xs text-slate-400 text-center">
+                    История изменений появится после сохранения тест-кейса.
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {versions.map((v: any, idx: number) => {
+                      const prev = versions[idx + 1];
+                      const authorName = v.changedBy?.name || 'Система';
+                      const authorInitial = authorName[0].toUpperCase();
+                      const rows: { field: string; value: string }[] = [];
+                      if (!prev) {
+                        rows.push({ field: 'Создан', value: 'Создан тест-кейс' });
+                      } else {
+                        if (v.title !== prev.title) rows.push({ field: 'Название', value: `${prev.title} → ${v.title}` });
+                        if (v.status !== prev.status) rows.push({ field: 'Статус', value: `${getStatusLabel(prev.status)} → ${getStatusLabel(v.status)}` });
+                        if (v.priority !== prev.priority) rows.push({ field: 'Приоритет', value: `${getPriorityLabel(prev.priority)} → ${getPriorityLabel(v.priority)}` });
+                        if (v.preConditions !== prev.preConditions) rows.push({ field: 'Предусловия', value: 'Обновлены предусловия' });
+                        if (v.postConditions !== prev.postConditions) rows.push({ field: 'Постусловия', value: 'Обновлены постусловия' });
+                        const prevStepsLen = Array.isArray(prev.stepsSnapshot) ? prev.stepsSnapshot.length : 0;
+                        const curStepsLen = Array.isArray(v.stepsSnapshot) ? v.stepsSnapshot.length : 0;
+                        if (JSON.stringify(v.stepsSnapshot) !== JSON.stringify(prev.stepsSnapshot)) {
+                          rows.push({ field: 'Шаги', value: `Обновлены шаги (${prevStepsLen} → ${curStepsLen})` });
+                        }
+                        if (rows.length === 0) {
+                          rows.push({ field: 'Обновлён', value: `Сохранена версия v${v.version}` });
+                        }
+                      }
+                      return (
+                        <div key={v.id} className="w-full space-y-2 text-xs">
+                          <div className="w-full px-3 py-2 rounded bg-slate-100 dark:bg-[#1b1e24] flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5">
+                              <span className="w-6 h-6 rounded-full bg-slate-200 dark:bg-[#2a2e35] text-slate-700 dark:text-slate-200 flex items-center justify-center text-[11px] font-medium shrink-0">
+                                {authorInitial}
+                              </span>
+                              <div>
+                                <div className="text-blue-600 dark:text-blue-400 font-medium leading-tight">
+                                  {authorName}
+                                </div>
+                                <div className="text-[11px] text-slate-400">
+                                  {new Date(v.createdAt).toLocaleString('ru-RU')}
+                                </div>
+                              </div>
+                            </div>
+                            <span className="px-2 py-0.5 rounded border border-blue-500/70 bg-blue-500/10 text-blue-500 dark:text-blue-400 font-mono font-semibold text-[11px]">
+                              v{v.version}
+                            </span>
+                          </div>
+
+                          <div className="px-3 space-y-1.5">
+                            {rows.map((r, rIdx) => (
+                              <div key={rIdx} className="grid grid-cols-[140px_1fr] gap-4 py-1">
+                                <span className="font-semibold text-slate-700 dark:text-slate-200">
+                                  {r.field}
+                                </span>
+                                <span className="text-slate-600 dark:text-slate-300">
+                                  {r.value}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             ) : activeSectionTab === 'automation' ? (
-              <div className="max-w-xl space-y-4">
+              <div className="w-full space-y-4">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Связь с автотестами (CI/CD)
                 </h3>
@@ -910,6 +1379,70 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
                   isPostOpen,
                   setIsPostOpen,
                 )}
+
+                {/* ПАРАМЕТРЫ */}
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsParamsOpen(!isParamsOpen)}
+                    className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300 cursor-pointer"
+                  >
+                    {isParamsOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                    <span>Параметры</span>
+                    <span className="px-1.5 py-0.2 rounded bg-slate-200/80 dark:bg-[#23262b] text-[10px] font-mono text-slate-600 dark:text-slate-300">
+                      {parameters.length}
+                    </span>
+                  </button>
+
+                  {isParamsOpen && (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center gap-2 px-3 py-2 rounded bg-blue-500/10 border border-blue-500/20 text-[11px] text-blue-600 dark:text-blue-300">
+                        <Info className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          Используйте <code className="font-mono font-semibold">%имя_параметра%</code> в шагах, чтобы подставлять значения из таблицы параметров.
+                        </span>
+                      </div>
+
+                      {parameters.map((param) => (
+                        <div
+                          key={param.id}
+                          className="grid grid-cols-[1fr_2fr_32px] gap-2 items-center p-2 rounded bg-slate-50/70 dark:bg-[#181a1d] border border-slate-200 dark:border-slate-800"
+                        >
+                          <input
+                            type="text"
+                            placeholder="Имя параметра (напр. login)"
+                            value={param.name}
+                            onChange={(e) => handleUpdateParameter(param.id, 'name', e.target.value)}
+                            className="px-2.5 py-1.5 rounded bg-white dark:bg-[#141619] border border-slate-200 dark:border-slate-700 text-xs font-mono text-slate-800 dark:text-slate-200"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Значения через запятую (напр. admin, user1, guest)"
+                            value={param.values}
+                            onChange={(e) => handleUpdateParameter(param.id, 'values', e.target.value)}
+                            className="px-2.5 py-1.5 rounded bg-white dark:bg-[#141619] border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveParameter(param.id)}
+                            className="p-1 rounded text-slate-400 hover:text-rose-500 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+
+                      <button
+                        type="button"
+                        onClick={handleAddParameter}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-slate-100 hover:bg-slate-200 dark:bg-[#23262b] dark:hover:bg-[#2c3036] text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Добавить параметр</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               </>
             )}
           </div>
@@ -1037,6 +1570,20 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
                   +
                 </button>
               </div>
+            </div>
+
+            {/* Тип рабочего элемента */}
+            <div className="grid grid-cols-[100px_1fr] items-center gap-2">
+              <label className="text-slate-500 dark:text-slate-400">Тип</label>
+              <select
+                value={workItemType}
+                onChange={(e) => setWorkItemType(e.target.value as WorkItemType)}
+                className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#141619] border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-blue-500"
+              >
+                <option value="TEST_CASE">Тест-кейс</option>
+                <option value="CHECKLIST">Чек-лист</option>
+                <option value="SHARED_STEP">Общий шаг</option>
+              </select>
             </div>
 
             {/* Секция */}

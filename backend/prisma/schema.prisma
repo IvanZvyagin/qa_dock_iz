@@ -37,6 +37,12 @@ enum TestCaseStatus {
   NEEDS_WORK
 }
 
+enum WorkItemType {
+  TEST_CASE
+  CHECKLIST
+  SHARED_STEP
+}
+
 enum TestPlanStatus {
   PLANNED
   IN_PROGRESS
@@ -146,7 +152,10 @@ model TestCase {
   postConditions String?        @map("post_conditions")
   priority       Priority       @default(MEDIUM)
   status         TestCaseStatus @default(ACTIVE)
+  workItemType   WorkItemType   @default(TEST_CASE) @map("work_item_type")
   duration       String?
+  links          Json?
+  parameters     Json?
   isAutomated    Boolean        @default(false) @map("is_automated")
   isShared       Boolean        @default(false) @map("is_shared") // Флаг: общий тест-кейс (reusable shared steps)
   createdAt      DateTime       @default(now()) @map("created_at")
@@ -162,6 +171,7 @@ model TestCase {
   testPlans      TestPlan[]        @relation("TestPlanCases")
   testResults    TestResult[]
   versions       TestCaseVersion[]
+  attachments    Attachment[]
 
   @@index([projectId, suiteId])
   @@index([projectId, automationId])
@@ -189,6 +199,21 @@ model TestCaseVersion {
 
   @@index([testCaseId, version])
   @@map("test_case_versions")
+}
+
+model Attachment {
+  id            String   @id @default(uuid())
+  testCaseId    String   @map("test_case_id")
+  fileName      String   @map("file_name")
+  mimeType      String   @map("mime_type")
+  size          Int
+  contentBase64 String   @map("content_base64")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  testCase      TestCase @relation(fields: [testCaseId], references: [id], onDelete: Cascade)
+
+  @@index([testCaseId])
+  @@map("attachments")
 }
 
 model TestStep {

@@ -71,4 +71,31 @@ export class TestCasesController {
   ) {
     return this.testCasesService.bulkAction(projectId, dto);
   }
+
+  @Post(':id/attachments')
+  async addAttachment(
+    @Param('projectId') projectId: string,
+    @Param('id') id: string,
+    @Body() body: { fileName: string; mimeType: string; size: number; contentBase64: string },
+  ) {
+    return this.testCasesService.addAttachment(projectId, id, body);
+  }
+
+  @Get(':id/attachments/:attachmentId')
+  async getAttachment(
+    @Param('projectId') projectId: string,
+    @Param('id') id: string,
+    @Param('attachmentId') attachmentId: string,
+  ) {
+    return this.testCasesService.getAttachment(projectId, id, attachmentId);
+  }
+
+  @Delete(':id/attachments/:attachmentId')
+  async deleteAttachment(
+    @Param('projectId') projectId: string,
+    @Param('id') id: string,
+    @Param('attachmentId') attachmentId: string,
+  ) {
+    return this.testCasesService.deleteAttachment(projectId, id, attachmentId);
+  }
 }

@@ -17,6 +17,7 @@ import {
   Filter,
   Columns3,
   X,
+  ListChecks,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { api } from '../../lib/api';
@@ -67,9 +68,11 @@ export const TestCaseGrid: React.FC = () => {
   const [search, setSearch] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [workItemTypeFilter, setWorkItemTypeFilter] = useState('');
   const [automationFilter, setAutomationFilter] = useState('');
   const [sharedFilter, setSharedFilter] = useState('');
   const [tagFilter, setTagFilter] = useState('');
+  const [withoutLinksFilter, setWithoutLinksFilter] = useState(false);
   const [page, setPage] = useState(1);
   const [sortBy, setSortBy] = useState('createdAt');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
@@ -129,9 +132,11 @@ export const TestCaseGrid: React.FC = () => {
       search,
       priorityFilter,
       statusFilter,
+      workItemTypeFilter,
       automationFilter,
       sharedFilter,
       tagFilter,
+      withoutLinksFilter,
       page,
       sortBy,
       sortOrder,
@@ -143,9 +148,11 @@ export const TestCaseGrid: React.FC = () => {
       if (search) params.append('search', search);
       if (priorityFilter) params.append('priority', priorityFilter);
       if (statusFilter) params.append('status', statusFilter);
+      if (workItemTypeFilter) params.append('workItemType', workItemTypeFilter);
       if (automationFilter) params.append('isAutomated', automationFilter);
       if (sharedFilter) params.append('isShared', sharedFilter);
       if (tagFilter) params.append('tagId', tagFilter);
+      if (withoutLinksFilter) params.append('withoutLinks', 'true');
       params.append('page', page.toString());
       params.append('limit', '25');
       params.append('sortBy', sortBy);
@@ -200,9 +207,11 @@ export const TestCaseGrid: React.FC = () => {
     search,
     priorityFilter,
     statusFilter,
+    workItemTypeFilter,
     automationFilter,
     sharedFilter,
     tagFilter,
+    withoutLinksFilter ? '1' : '',
   ].filter(Boolean).length;
 
   const toggleSelectAll = () => {
@@ -224,9 +233,11 @@ export const TestCaseGrid: React.FC = () => {
     setSearch(next.search);
     setPriorityFilter(next.priority);
     setStatusFilter(next.status);
+    setWorkItemTypeFilter(next.workItemType);
     setAutomationFilter(next.isAutomated);
     setSharedFilter(next.isShared);
     setTagFilter(next.tagId);
+    setWithoutLinksFilter(next.withoutLinks);
     if (next.suiteId !== selectedSuiteId) {
       setSelectedSuiteId(next.suiteId);
       if (!next.suiteId) {
@@ -245,9 +256,11 @@ export const TestCaseGrid: React.FC = () => {
     setSearch('');
     setPriorityFilter('');
     setStatusFilter('');
+    setWorkItemTypeFilter('');
     setAutomationFilter('');
     setSharedFilter('');
     setTagFilter('');
+    setWithoutLinksFilter(false);
     setSelectedSuiteId(null);
     setSelectedSuiteName('Все тест-кейсы');
     setPage(1);
@@ -654,7 +667,11 @@ export const TestCaseGrid: React.FC = () => {
                           {visibleColumns.type && (
                             <td className="px-3 py-2">
                               <div className="flex items-center gap-1.5">
-                                {tc.isAutomated ? (
+                                {tc.workItemType === 'CHECKLIST' ? (
+                                  <span title="Чек-лист" className="text-emerald-500">
+                                    <ListChecks className="w-4 h-4" />
+                                  </span>
+                                ) : tc.isAutomated ? (
                                   <span title="Автотест" className="text-cyan-500">
                                     <Bot className="w-4 h-4" />
                                   </span>
@@ -663,7 +680,7 @@ export const TestCaseGrid: React.FC = () => {
                                     <UserCheck className="w-4 h-4" />
                                   </span>
                                 )}
-                                {tc.isShared && (
+                                {(tc.isShared || tc.workItemType === 'SHARED_STEP') && (
                                   <span title="Общие шаги" className="text-indigo-400">
                                     <Sparkles className="w-3.5 h-3.5" />
                                   </span>
@@ -829,10 +846,12 @@ export const TestCaseGrid: React.FC = () => {
           search,
           priority: priorityFilter,
           status: statusFilter,
+          workItemType: workItemTypeFilter,
           isAutomated: automationFilter,
           isShared: sharedFilter,
           tagId: tagFilter,
           suiteId: selectedSuiteId,
+          withoutLinks: withoutLinksFilter,
         }}
         onApply={handleApplyFilters}
         onReset={handleResetFilters}

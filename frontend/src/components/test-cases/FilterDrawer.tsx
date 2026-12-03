@@ -6,10 +6,12 @@ export interface TestCaseFilters {
   search: string;
   priority: string;
   status: string;
+  workItemType: string;
   isAutomated: string;
   isShared: string;
   tagId: string;
   suiteId: string | null;
+  withoutLinks: boolean;
 }
 
 interface SavedFilter {
@@ -202,6 +204,21 @@ export const FilterDrawer: React.FC<FilterDrawerProps> = ({
                     />
                   </div>
 
+                  {/* Тип */}
+                  <div className="grid grid-cols-[130px_1fr] items-center gap-3">
+                    <label className="text-slate-500 dark:text-slate-400">Тип</label>
+                    <select
+                      value={draft.workItemType}
+                      onChange={(e) => setDraft({ ...draft, workItemType: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded bg-slate-50 dark:bg-[#111318] border border-slate-200 dark:border-slate-700/80 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-blue-500"
+                    >
+                      <option value="">Выбрать</option>
+                      <option value="TEST_CASE">Тест-кейс</option>
+                      <option value="CHECKLIST">Чек-лист</option>
+                      <option value="SHARED_STEP">Общий шаг</option>
+                    </select>
+                  </div>
+
                   {/* Статус автоматизации */}
                   <div className="grid grid-cols-[130px_1fr] items-center gap-3">
                     <label className="text-slate-500 dark:text-slate-400">Автоматизация</label>
@@ -301,6 +318,22 @@ export const FilterDrawer: React.FC<FilterDrawerProps> = ({
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* Ссылки */}
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+              <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Ссылки
+              </div>
+              <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.withoutLinks}
+                  onChange={(e) => setDraft({ ...draft, withoutLinks: e.target.checked })}
+                  className="rounded border-slate-300 dark:border-slate-600 text-blue-600"
+                />
+                <span>Показать только тесты без ссылок</span>
+              </label>
             </div>
           </div>
 
