@@ -116,6 +116,7 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
   >('description');
   const [customFields, setCustomFields] = useState<Record<string, any>>({});
   const [projectCustomFields, setProjectCustomFields] = useState<any[]>([]);
+  const [projectParameters, setProjectParameters] = useState<Array<{ id: string; name: string; values: string[] }>>([]);
   const [projectMembers, setProjectMembers] = useState<any[]>([]);
   const [comments, setComments] = useState<any[]>([]);
   const [newComment, setNewComment] = useState('');
@@ -233,6 +234,10 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
       .get(`/projects/${currentProject.id}/members`)
       .then((res) => setProjectMembers(res.data || []))
       .catch(() => setProjectMembers([]));
+    api
+      .get(`/projects/${currentProject.id}/configurations/parameters`)
+      .then((res) => setProjectParameters(res.data || []))
+      .catch(() => setProjectParameters([]));
   }, [currentProject?.id]);
 
   const resetFormForNew = () => {
@@ -1568,6 +1573,30 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
                           Используйте <code className="font-mono font-semibold">%имя_параметра%</code> в шагах, чтобы подставлять значения из таблицы параметров.
                         </span>
                       </div>
+
+                      {projectParameters.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="text-slate-400">Глобальные параметры проекта:</span>
+                          {projectParameters.map((gp) => (
+                            <button
+                              key={gp.id}
+                              type="button"
+                              onClick={() => {
+                                if (!parameters.some((p) => p.name === gp.name)) {
+                                  setParameters((prev) => [
+                                    ...prev,
+                                    { id: gp.id, name: gp.name, values: gp.values.join(', ') },
+                                  ]);
+                                }
+                              }}
+                              title={`Добавить %${gp.name}% (${gp.values.join(', ')})`}
+                              className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/50 hover:bg-indigo-100 font-mono"
+                            >
+                              + %{gp.name}%
+                            </button>
+                          ))}
+                        </div>
+                      )}
 
                       {parameters.map((param) => (
                         <div

@@ -21,6 +21,9 @@ import {
   PlaySquare,
   SlidersHorizontal,
   ExternalLink,
+  Lock,
+  Unlock,
+  RefreshCw,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { api } from '../../lib/api';
@@ -381,6 +384,35 @@ export const TestPlansView: React.FC = () => {
     },
   });
 
+  const toggleLockMutation = useMutation({
+    mutationFn: async (isLocked: boolean) => {
+      if (!currentProject?.id || !selectedPlanId) return;
+      return api.patch(`/projects/${currentProject.id}/test-plans/${selectedPlanId}/lock`, {
+        isLocked,
+      });
+    },
+    onSuccess: (_, isLocked) => {
+      queryClient.invalidateQueries({ queryKey: ['test-plan', currentProject?.id, selectedPlanId] });
+      queryClient.invalidateQueries({ queryKey: ['test-plans', currentProject?.id] });
+      toast.success(isLocked ? 'Тест-план заморожен' : 'Тест-план разморожен');
+    },
+    onError: (err: any) => toast.error('Ошибка', err.response?.data?.message || err.message),
+  });
+
+  const syncPointVersionMutation = useMutation({
+    mutationFn: async (pointId: string) => {
+      if (!currentProject?.id || !selectedPlanId) return;
+      return api.post(
+        `/projects/${currentProject.id}/test-plans/${selectedPlanId}/points/${pointId}/sync-version`,
+      );
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['test-plan', currentProject?.id, selectedPlanId] });
+      toast.success('Версия тест-кейса в точке обновлена');
+    },
+    onError: (err: any) => toast.error('Ошибка', err.response?.data?.message || err.message),
+  });
+
   // Filtered plans for list view
   const filteredPlans = useMemo(() => {
     return plans.filter((p: any) => {
@@ -535,6 +567,30 @@ export const TestPlansView: React.FC = () => {
               >
                 <Play className="w-3.5 h-3.5" />
                 {selectedSuiteId ? 'Запустить набор' : 'Запустить тест-план'}
+              </button>
+
+              <button
+                onClick={() => toggleLockMutation.mutate(!selectedPlan?.isLocked)}
+                disabled={toggleLockMutation.isPending}
+                className={cn(
+                  'flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium transition-colors',
+                  selectedPlan?.isLocked
+                    ? 'border-amber-500/40 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20'
+                    : 'border-slate-800 text-slate-300 hover:bg-slate-800',
+                )}
+                title={selectedPlan?.isLocked ? 'Разморозить тест-план' : 'Заморозить тест-план'}
+              >
+                {selectedPlan?.isLocked ? (
+                  <>
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Заморожен</span>
+                  </>
+                ) : (
+                  <>
+                    <Unlock className="w-3.5 h-3.5" />
+                    <span>Заморозить</span>
+                  </>
+                )}
               </button>
 
               {isAdmin && (
@@ -952,6 +1008,18 @@ export const TestPlansView: React.FC = () => {
                                 </span>
                                 {tc?.isAutomated && (
                                   <Bot className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                                )}
+                                {tc?.version && pt.testCaseVersion && tc.version > pt.testCaseVersion && (
+                                  <button
+                                    type="button"
+                                    disabled={selectedPlan?.isLocked || syncPointVersionMutation.isPending}
+                                    onClick={() => syncPointVersionMutation.mutate(pt.id)}
+                                    title={`Кейс обновлён (v${pt.testCaseVersion} → v${tc.version}). Нажмите, чтобы синхронизировать версию.`}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-400 border border-amber-500/30 hover:bg-amber-500/25 disabled:opacity-50 shrink-0"
+                                  >
+                                    <RefreshCw className="w-2.5 h-2.5" />
+                                    v{pt.testCaseVersion}→v{tc.version}
+                                  </button>
                                 )}
                               </div>
                             </td>

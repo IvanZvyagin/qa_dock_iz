@@ -60,6 +60,24 @@ export class TestPlansController {
     return this.testPlansService.remove(projectId, id, user);
   }
 
+  @Patch(':id/lock')
+  async toggleLock(
+    @Param('projectId') projectId: string,
+    @Param('id') id: string,
+    @Body() body: { isLocked: boolean },
+  ) {
+    return this.testPlansService.toggleLock(projectId, id, body.isLocked);
+  }
+
+  @Post(':id/points/:pointId/sync-version')
+  async syncPointVersion(
+    @Param('projectId') projectId: string,
+    @Param('id') id: string,
+    @Param('pointId') pointId: string,
+  ) {
+    return this.testPlansService.syncPointVersion(projectId, id, pointId);
+  }
+
   // --- Suites inside Test Plan ---
 
   @Post(':id/suites')

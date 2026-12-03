@@ -41,10 +41,17 @@ export class TestPlansService {
       const configs =
         configurationIds && configurationIds.length > 0 ? configurationIds : [null];
 
+      const cases = await this.prisma.testCase.findMany({
+        where: { id: { in: testCaseIds } },
+        select: { id: true, version: true },
+      });
+      const versionMap = new Map(cases.map((c) => [c.id, c.version]));
+
       const pointsData: Array<{
         testPlanId: string;
         testPlanSuiteId: string;
         testCaseId: string;
+        testCaseVersion: number;
         configurationId: string | null;
       }> = [];
 
@@ -54,6 +61,7 @@ export class TestPlansService {
             testPlanId: plan.id,
             testPlanSuiteId: defaultSuite.id,
             testCaseId: tcId,
+            testCaseVersion: versionMap.get(tcId) ?? 1,
             configurationId: cfgId,
           });
         }
@@ -110,6 +118,7 @@ export class TestPlansService {
               select: {
                 id: true,
                 numericId: true,
+                version: true,
                 title: true,
                 priority: true,
                 status: true,
@@ -199,6 +208,32 @@ export class TestPlansService {
     return deleted;
   }
 
+  async toggleLock(projectId: string, id: string, isLocked: boolean) {
+    await this.findOne(projectId, id);
+    return this.prisma.testPlan.update({
+      where: { id },
+      data: { isLocked: Boolean(isLocked) },
+    });
+  }
+
+  async syncPointVersion(projectId: string, planId: string, pointId: string) {
+    const plan = await this.findOne(projectId, planId);
+    if (plan.isLocked) {
+      throw new BadRequestException('Тест-план заморожен и недоступен для редактирования');
+    }
+    const point = await this.prisma.testPoint.findFirst({
+      where: { id: pointId, testPlanId: planId },
+      include: { testCase: { select: { version: true } } },
+    });
+    if (!point) {
+      throw new NotFoundException('Точка тестирования не найдена');
+    }
+    return this.prisma.testPoint.update({
+      where: { id: pointId },
+      data: { testCaseVersion: point.testCase.version },
+    });
+  }
+
   // --- Test Plan Suites ---
 
   async createSuite(
@@ -206,7 +241,10 @@ export class TestPlansService {
     planId: string,
     dto: { name: string; parentId?: string },
   ) {
-    await this.findOne(projectId, planId);
+    const plan = await this.findOne(projectId, planId);
+    if (plan.isLocked) {
+      throw new BadRequestException('Тест-план заморожен и недоступен для редактирования');
+    }
     const count = await this.prisma.testPlanSuite.count({
       where: { testPlanId: planId },
     });
@@ -255,7 +293,10 @@ export class TestPlansService {
       assigneeId?: string | null;
     },
   ) {
-    await this.findOne(projectId, planId);
+    const plan = await this.findOne(projectId, planId);
+    if (plan.isLocked) {
+      throw new BadRequestException('Тест-план заморожен и недоступен для редактирования');
+    }
     if (!dto.testCaseIds || dto.testCaseIds.length === 0) {
       throw new BadRequestException('Выберите хотя бы один тест-кейс');
     }
@@ -264,6 +305,12 @@ export class TestPlansService {
       dto.configurationIds && dto.configurationIds.length > 0
         ? dto.configurationIds
         : [null];
+
+    const cases = await this.prisma.testCase.findMany({
+      where: { id: { in: dto.testCaseIds } },
+      select: { id: true, version: true },
+    });
+    const versionMap = new Map(cases.map((c) => [c.id, c.version]));
 
     const existing = await this.prisma.testPoint.findMany({
       where: { testPlanSuiteId: suiteId },
@@ -278,6 +325,7 @@ export class TestPlansService {
       testPlanId: string;
       testPlanSuiteId: string;
       testCaseId: string;
+      testCaseVersion: number;
       configurationId: string | null;
       assigneeId: string | null;
     }> = [];
@@ -290,6 +338,7 @@ export class TestPlansService {
             testPlanId: planId,
             testPlanSuiteId: suiteId,
             testCaseId: tcId,
+            testCaseVersion: versionMap.get(tcId) ?? 1,
             configurationId: cfgId,
             assigneeId: dto.assigneeId || null,
           });
@@ -314,7 +363,10 @@ export class TestPlansService {
       configurationId?: string | null;
     },
   ) {
-    await this.findOne(projectId, planId);
+    const plan = await this.findOne(projectId, planId);
+    if (plan.isLocked) {
+      throw new BadRequestException('Тест-план заморожен и недоступен для редактирования');
+    }
     if (!dto.pointIds || dto.pointIds.length === 0) {
       return { updated: 0 };
     }
@@ -337,7 +389,10 @@ export class TestPlansService {
     planId: string,
     dto: { pointIds: string[] },
   ) {
-    await this.findOne(projectId, planId);
+    const plan = await this.findOne(projectId, planId);
+    if (plan.isLocked) {
+      throw new BadRequestException('Тест-план заморожен и недоступен для редактирования');
+    }
     if (!dto.pointIds || dto.pointIds.length === 0) {
       return { deleted: 0 };
     }
