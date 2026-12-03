@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -56,5 +57,14 @@ export class TestRunsController {
     @Body() dto: UpdateTestResultDto,
   ) {
     return this.testRunsService.updateResult(projectId, runId, resultId, dto);
+  }
+
+  @Delete(':id')
+  async remove(
+    @Param('projectId') projectId: string,
+    @Param('id') id: string,
+    @CurrentUser() user: any,
+  ) {
+    return this.testRunsService.remove(projectId, id, user);
   }
 }

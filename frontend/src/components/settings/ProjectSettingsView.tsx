@@ -31,9 +31,15 @@ const WEBHOOK_EVENTS = [
 ];
 
 export const ProjectSettingsView: React.FC = () => {
-  const { currentProject, setCurrentProject } = useAppStore();
+  const { currentProject, setCurrentProject, user, setActiveTab } = useAppStore();
   const queryClient = useQueryClient();
   const toast = useToast();
+
+  const isAdmin =
+    user?.role === 'ADMIN' ||
+    ((currentProject as any)?.members || []).some(
+      (m: any) => m.userId === user?.id && m.role === 'ADMIN',
+    );
 
   const [tab, setTab] = useState<'general' | 'members' | 'tokens' | 'webhooks'>('general');
 
@@ -203,6 +209,22 @@ export const ProjectSettingsView: React.FC = () => {
     },
   });
 
+  const deleteProjectMutation = useMutation({
+    mutationFn: async () => {
+      if (!currentProject?.id) return;
+      return api.delete(`/projects/${currentProject.id}`);
+    },
+    onSuccess: () => {
+      setCurrentProject(null);
+      queryClient.invalidateQueries({ queryKey: ['projects'] });
+      setActiveTab('test-cases');
+      toast.success('Проект удалён');
+    },
+    onError: (err: any) => {
+      toast.error('Ошибка удаления', err.response?.data?.message || err.message);
+    },
+  });
+
   return (
     <div className="flex-1 flex flex-col h-full bg-slate-50 dark:bg-[#0b0e14] overflow-hidden">
       {/* Header & Tabs */}
@@ -280,6 +302,33 @@ export const ProjectSettingsView: React.FC = () => {
             >
               Сохранить изменения
             </button>
+
+            {isAdmin && (
+              <div className="pt-5 mt-5 border-t border-rose-500/20">
+                <div className="text-xs font-semibold text-rose-400 mb-1">
+                  Опасная зона (только для администратора)
+                </div>
+                <p className="text-[11px] text-slate-400 mb-3">
+                  Удаление проекта безвозвратно удалит все тест-кейсы, тест-планы, тест-раны и конфигурации.
+                </p>
+                <button
+                  onClick={() => {
+                    if (
+                      confirm(
+                        `Вы уверены, что хотите безвозвратно удалить проект «${currentProject?.name}»?`,
+                      )
+                    ) {
+                      deleteProjectMutation.mutate();
+                    }
+                  }}
+                  disabled={deleteProjectMutation.isPending}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-rose-600/15 hover:bg-rose-600 text-rose-400 hover:text-white border border-rose-500/30 text-xs font-medium transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Удалить проект
+                </button>
+              </div>
+            )}
           </div>
         )}
 

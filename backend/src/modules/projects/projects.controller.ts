@@ -47,8 +47,8 @@ export class ProjectsController {
   }
 
   @Delete(':id')
-  async remove(@Param('id') id: string) {
-    return this.projectsService.remove(id);
+  async remove(@Param('id') id: string, @CurrentUser() user: any) {
+    return this.projectsService.remove(id, user);
   }
 
   @Get(':id/analytics')

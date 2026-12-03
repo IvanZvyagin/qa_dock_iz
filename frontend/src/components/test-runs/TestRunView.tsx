@@ -14,6 +14,7 @@ import {
   CheckSquare,
   Square,
   ArrowLeft,
+  Trash2,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { api } from '../../lib/api';
@@ -22,9 +23,15 @@ import { CardsSkeleton } from '../ui/Skeleton';
 import { useToast } from '../ui/Toast';
 
 export const TestRunView: React.FC = () => {
-  const { currentProject, setActiveTab, activeTestRunId } = useAppStore();
+  const { currentProject, setActiveTab, activeTestRunId, user } = useAppStore();
   const queryClient = useQueryClient();
   const toast = useToast();
+
+  const isAdmin =
+    user?.role === 'ADMIN' ||
+    ((currentProject as any)?.members || []).some(
+      (m: any) => m.userId === user?.id && m.role === 'ADMIN',
+    );
 
   const [activeRunId, setActiveRunId] = useState<string | null>(activeTestRunId);
   const [selectedResultId, setSelectedResultId] = useState<string | null>(null);
@@ -178,6 +185,22 @@ export const TestRunView: React.FC = () => {
     },
   });
 
+  const deleteRunMutation = useMutation({
+    mutationFn: async (runId: string) => {
+      if (!currentProject?.id) return;
+      return api.delete(`/projects/${currentProject.id}/test-runs/${runId}`);
+    },
+    onSuccess: (_, runId) => {
+      queryClient.invalidateQueries({ queryKey: ['test-runs', currentProject?.id] });
+      queryClient.invalidateQueries({ queryKey: ['projects'] });
+      if (activeRunId === runId) setActiveRunId(null);
+      toast.success('Тест-ран удалён');
+    },
+    onError: (err: any) => {
+      toast.error('Ошибка удаления', err.response?.data?.message || err.message);
+    },
+  });
+
   const selectedResult = runDetails?.testResults?.find((r: any) => r.id === selectedResultId) ||
     runDetails?.testResults?.[0];
 
@@ -291,6 +314,19 @@ export const TestRunView: React.FC = () => {
               <div className="text-slate-800 dark:text-slate-200 font-mono font-bold px-2 py-0.5 bg-slate-100 dark:bg-slate-800 rounded">
                 Успешность: {stats.passRate}
               </div>
+              {isAdmin && (
+                <button
+                  onClick={() => {
+                    if (confirm(`Удалить тест-ран «${runDetails.title}»?`)) {
+                      deleteRunMutation.mutate(runDetails.id);
+                    }
+                  }}
+                  className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-400 hover:text-rose-400 hover:border-rose-500/30"
+                  title="Удалить тест-ран (только администратор)"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -823,9 +859,25 @@ export const TestRunView: React.FC = () => {
                     <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800">
                       {run.environment || 'Default'}
                     </span>
-                    <span className="text-[10px] text-slate-400 font-mono">
-                      {new Date(run.createdAt).toLocaleDateString()}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-slate-400 font-mono">
+                        {new Date(run.createdAt).toLocaleDateString()}
+                      </span>
+                      {isAdmin && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (confirm(`Удалить тест-ран «${run.title}»?`)) {
+                              deleteRunMutation.mutate(run.id);
+                            }
+                          }}
+                          className="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-rose-500/10"
+                          title="Удалить тест-ран (только администратор)"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors truncate">

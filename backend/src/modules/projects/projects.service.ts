@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -142,8 +143,16 @@ export class ProjectsService {
     });
   }
 
-  async remove(id: string) {
+  async remove(id: string, user?: { id: string; role?: string }) {
     await this.findOne(id);
+    if (user && user.role !== Role.ADMIN) {
+      const member = await this.prisma.projectMember.findUnique({
+        where: { projectId_userId: { projectId: id, userId: user.id } },
+      });
+      if (member?.role !== Role.ADMIN) {
+        throw new ForbiddenException('Удаление проекта доступно только администратору');
+      }
+    }
     return this.prisma.project.delete({
       where: { id },
     });

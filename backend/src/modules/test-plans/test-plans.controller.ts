@@ -13,6 +13,7 @@ import { TestPlansService } from './test-plans.service';
 import { CreateTestPlanDto } from './dto/create-test-plan.dto';
 import { UpdateTestPlanDto } from './dto/update-test-plan.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { TestPointStatus } from '@prisma/client';
 
 @Controller('api/v1/projects/:projectId/test-plans')
@@ -54,8 +55,9 @@ export class TestPlansController {
   async remove(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
+    @CurrentUser() user: any,
   ) {
-    return this.testPlansService.remove(projectId, id);
+    return this.testPlansService.remove(projectId, id, user);
   }
 
   // --- Suites inside Test Plan ---

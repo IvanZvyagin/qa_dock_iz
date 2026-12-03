@@ -76,9 +76,15 @@ const POINT_STATUS_META: Record<string, { label: string; cls: string; dot: strin
 };
 
 export const TestPlansView: React.FC = () => {
-  const { currentProject, setActiveTestRunId } = useAppStore();
+  const { currentProject, setActiveTestRunId, user } = useAppStore();
   const queryClient = useQueryClient();
   const toast = useToast();
+
+  const isAdmin =
+    user?.role === 'ADMIN' ||
+    ((currentProject as any)?.members || []).some(
+      (m: any) => m.userId === user?.id && m.role === 'ADMIN',
+    );
 
   // List view state
   const [search, setSearch] = useState('');
@@ -531,17 +537,19 @@ export const TestPlansView: React.FC = () => {
                 {selectedSuiteId ? 'Запустить набор' : 'Запустить тест-план'}
               </button>
 
-              <button
-                onClick={() => {
-                  if (confirm(`Удалить тест-план «${selectedPlan?.title}»?`)) {
-                    deletePlanMutation.mutate(selectedPlanId);
-                  }
-                }}
-                className="p-2 rounded-lg border border-slate-800 text-slate-400 hover:text-rose-400 hover:border-rose-500/30"
-                title="Удалить тест-план"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
+              {isAdmin && (
+                <button
+                  onClick={() => {
+                    if (confirm(`Удалить тест-план «${selectedPlan?.title}»?`)) {
+                      deletePlanMutation.mutate(selectedPlanId);
+                    }
+                  }}
+                  className="p-2 rounded-lg border border-slate-800 text-slate-400 hover:text-rose-400 hover:border-rose-500/30"
+                  title="Удалить тест-план (только администратор)"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
 

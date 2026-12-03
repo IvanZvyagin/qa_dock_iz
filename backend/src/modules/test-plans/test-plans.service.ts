@@ -1,8 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateTestPlanDto } from './dto/create-test-plan.dto';
 import { UpdateTestPlanDto } from './dto/update-test-plan.dto';
-import { TestPointStatus, TestResultStatus, TestRunStatus } from '@prisma/client';
+import { Role, TestPointStatus, TestResultStatus, TestRunStatus } from '@prisma/client';
 
 @Injectable()
 export class TestPlansService {
@@ -171,8 +171,16 @@ export class TestPlansService {
     return this.findOne(projectId, id);
   }
 
-  async remove(projectId: string, id: string) {
+  async remove(projectId: string, id: string, user?: { id: string; role?: string }) {
     await this.findOne(projectId, id);
+    if (user && user.role !== Role.ADMIN) {
+      const member = await this.prisma.projectMember.findUnique({
+        where: { projectId_userId: { projectId, userId: user.id } },
+      });
+      if (member?.role !== Role.ADMIN) {
+        throw new ForbiddenException('Удаление тест-плана доступно только администратору');
+      }
+    }
     return this.prisma.testPlan.delete({
       where: { id },
     });
