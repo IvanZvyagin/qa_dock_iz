@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   CheckCircle2,
   SlidersHorizontal,
+  BarChart3,
 } from 'lucide-react';
 import { useAppStore, Project } from '../../store/useAppStore';
 import { ThemeToggle } from './ThemeToggle';
@@ -72,6 +73,11 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
       icon: SlidersHorizontal,
     },
     {
+      id: 'analytics' as const,
+      label: 'Аналитика',
+      icon: BarChart3,
+    },
+    {
       id: 'automation' as const,
       label: 'CI/CD Автоматизация',
       icon: Webhook,
@@ -88,6 +94,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
         return 'Тест-раны';
       case 'configurations':
         return 'Конфигурации';
+      case 'analytics':
+        return 'Аналитика';
       case 'automation':
         return 'CI/CD Автоматизация';
       default:

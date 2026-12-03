@@ -15,6 +15,7 @@ import { CreateTestCaseDto } from './dto/create-test-case.dto';
 import { UpdateTestCaseDto } from './dto/update-test-case.dto';
 import { BulkActionDto, FilterTestCaseDto } from './dto/filter-test-case.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 
 @Controller('api/v1/projects/:projectId/test-cases')
 @UseGuards(JwtAuthGuard)
@@ -62,6 +63,15 @@ export class TestCasesController {
     @Param('id') id: string,
   ) {
     return this.testCasesService.remove(projectId, id);
+  }
+
+  @Post('import')
+  async importCases(
+    @Param('projectId') projectId: string,
+    @CurrentUser('id') userId: string,
+    @Body() body: any,
+  ) {
+    return this.testCasesService.importCases(projectId, userId, body);
   }
 
   @Post('bulk')

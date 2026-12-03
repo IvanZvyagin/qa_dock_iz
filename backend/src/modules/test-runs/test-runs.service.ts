@@ -153,6 +153,9 @@ export class TestRunsService {
         actualResult: dto.actualResult,
         errorLogs: dto.errorLogs,
         executionTime: dto.executionTime,
+        stepResults: dto.stepResults !== undefined ? dto.stepResults : undefined,
+        failureReason: dto.failureReason !== undefined ? dto.failureReason : undefined,
+        defectUrl: dto.defectUrl !== undefined ? dto.defectUrl : undefined,
       },
       include: {
         testCase: {
@@ -185,5 +188,46 @@ export class TestRunsService {
     }
 
     return updated;
+  }
+
+  async bulkUpdateResults(
+    projectId: string,
+    runId: string,
+    dto: { resultIds: string[]; status: TestResultStatus },
+  ) {
+    await this.findOne(projectId, runId);
+    if (!dto.resultIds || dto.resultIds.length === 0) {
+      return { updated: 0 };
+    }
+
+    const res = await this.prisma.testResult.updateMany({
+      where: { id: { in: dto.resultIds }, testRunId: runId },
+      data: { status: dto.status },
+    });
+
+    // Sync linked TestPoints
+    const results = await this.prisma.testResult.findMany({
+      where: { id: { in: dto.resultIds }, testPointId: { not: null } },
+      select: { testPointId: true },
+    });
+    const pointIds = results.map((r) => r.testPointId!).filter(Boolean);
+    if (pointIds.length > 0) {
+      await this.prisma.testPoint.updateMany({
+        where: { id: { in: pointIds } },
+        data: { status: dto.status as any },
+      });
+    }
+
+    const remaining = await this.prisma.testResult.count({
+      where: { testRunId: runId, status: TestResultStatus.BLOCKED },
+    });
+    if (remaining === 0) {
+      await this.prisma.testRun.update({
+        where: { id: runId },
+        data: { status: TestRunStatus.COMPLETED },
+      });
+    }
+
+    return { updated: res.count };
   }
 }

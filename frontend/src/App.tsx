@@ -9,6 +9,7 @@ import { TestCaseEditor } from './components/test-cases/TestCaseEditor';
 import { TestRunView } from './components/test-runs/TestRunView';
 import { TestPlansView } from './components/test-plans/TestPlansView';
 import { ConfigurationsView } from './components/configurations/ConfigurationsView';
+import { AnalyticsView } from './components/analytics/AnalyticsView';
 import { AutomationWebhookGuide } from './components/automation/AutomationWebhookGuide';
 import { CreateProjectModal } from './components/projects/CreateProjectModal';
 import { AuthModal } from './components/auth/AuthModal';
@@ -152,6 +153,7 @@ const MainDashboard: React.FC = () => {
         {activeTab === 'test-plans' && <TestPlansView />}
         {activeTab === 'test-runs' && <TestRunView />}
         {activeTab === 'configurations' && <ConfigurationsView />}
+        {activeTab === 'analytics' && <AnalyticsView />}
         {activeTab === 'automation' && <AutomationWebhookGuide />}
 
         {/* Test Case Editor Drawer/Modal */}

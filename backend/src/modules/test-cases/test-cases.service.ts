@@ -487,4 +487,172 @@ export class TestCasesService {
     });
     return { success: true };
   }
+
+  async importCases(
+    projectId: string,
+    userId: string,
+    body: {
+      defaultSuiteId?: string | null;
+      items: Array<{
+        title: string;
+        description?: string;
+        preConditions?: string;
+        postConditions?: string;
+        priority?: string;
+        status?: string;
+        workItemType?: string;
+        duration?: string;
+        isAutomated?: boolean;
+        automationId?: string;
+        sectionName?: string;
+        tags?: string[];
+        steps?: Array<{ action: string; expectedResult: string }>;
+        links?: any[];
+        parameters?: any[];
+      }>;
+    },
+  ) {
+    if (!body.items || !Array.isArray(body.items) || body.items.length === 0) {
+      throw new BadRequestException('Нет тест-кейсов для импорта');
+    }
+
+    const maxAgg = await this.prisma.testCase.aggregate({
+      where: { projectId },
+      _max: { numericId: true },
+    });
+    let nextNumericId = Math.max(100000, maxAgg._max.numericId || 100000) + 1;
+
+    // Cache existing suites by lowercase name
+    const existingSuites = await this.prisma.testSuite.findMany({
+      where: { projectId },
+    });
+    const suiteMap = new Map<string, string>();
+    for (const s of existingSuites) {
+      suiteMap.set(s.name.trim().toLowerCase(), s.id);
+    }
+
+    // Cache existing tags by lowercase name
+    const existingTags = await this.prisma.tag.findMany({
+      where: { projectId },
+    });
+    const tagMap = new Map<string, string>();
+    for (const t of existingTags) {
+      tagMap.set(t.name.trim().toLowerCase(), t.id);
+    }
+
+    const validPriorities = new Set(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']);
+    const validStatuses = new Set([
+      'DRAFT',
+      'ACTIVE',
+      'DEPRECATED',
+      'READY',
+      'NOT_READY',
+      'NEEDS_WORK',
+    ]);
+    const validTypes = new Set(['TEST_CASE', 'CHECKLIST', 'SHARED_STEP']);
+
+    let importedCount = 0;
+
+    for (const item of body.items) {
+      if (!item.title || !item.title.trim()) continue;
+
+      let suiteId: string | null = body.defaultSuiteId || null;
+      if (item.sectionName && item.sectionName.trim()) {
+        const key = item.sectionName.trim().toLowerCase();
+        if (suiteMap.has(key)) {
+          suiteId = suiteMap.get(key)!;
+        } else {
+          const createdSuite = await this.prisma.testSuite.create({
+            data: {
+              projectId,
+              name: item.sectionName.trim(),
+              parentId: body.defaultSuiteId || null,
+            },
+          });
+          suiteMap.set(key, createdSuite.id);
+          suiteId = createdSuite.id;
+        }
+      }
+
+      const tagIds: string[] = [];
+      if (Array.isArray(item.tags)) {
+        for (const rawTag of item.tags) {
+          const tName = String(rawTag).trim();
+          if (!tName) continue;
+          const tKey = tName.toLowerCase();
+          if (tagMap.has(tKey)) {
+            tagIds.push(tagMap.get(tKey)!);
+          } else {
+            const createdTag = await this.prisma.tag.create({
+              data: { projectId, name: tName },
+            });
+            tagMap.set(tKey, createdTag.id);
+            tagIds.push(createdTag.id);
+          }
+        }
+      }
+
+      const priority = validPriorities.has(String(item.priority).toUpperCase())
+        ? (String(item.priority).toUpperCase() as any)
+        : 'MEDIUM';
+      const status = validStatuses.has(String(item.status).toUpperCase())
+        ? (String(item.status).toUpperCase() as any)
+        : 'READY';
+      const workItemType = validTypes.has(String(item.workItemType).toUpperCase())
+        ? (String(item.workItemType).toUpperCase() as any)
+        : 'TEST_CASE';
+
+      const steps = Array.isArray(item.steps)
+        ? item.steps
+            .filter((s) => s && (s.action?.trim() || s.expectedResult?.trim()))
+            .map((s, idx) => ({
+              action: s.action?.trim() || '',
+              expectedResult: s.expectedResult?.trim() || '',
+              stepOrder: idx + 1,
+            }))
+        : [];
+
+      const created = await this.prisma.testCase.create({
+        data: {
+          projectId,
+          suiteId,
+          authorId: userId || null,
+          numericId: nextNumericId++,
+          title: item.title.trim(),
+          description: item.description || null,
+          preConditions: item.preConditions || null,
+          postConditions: item.postConditions || null,
+          priority,
+          status,
+          workItemType,
+          duration: item.duration || null,
+          isAutomated: Boolean(item.isAutomated),
+          automationId: item.automationId || null,
+          links: item.links || undefined,
+          parameters: item.parameters || undefined,
+          tags: tagIds.length > 0 ? { connect: tagIds.map((id) => ({ id })) } : undefined,
+          steps: steps.length > 0 ? { create: steps } : undefined,
+        },
+      });
+
+      await this.prisma.testCaseVersion.create({
+        data: {
+          testCaseId: created.id,
+          version: 1,
+          title: created.title,
+          description: created.description,
+          preConditions: created.preConditions,
+          postConditions: created.postConditions,
+          priority: created.priority,
+          status: created.status,
+          stepsSnapshot: steps,
+          changedById: userId || null,
+        },
+      });
+
+      importedCount++;
+    }
+
+    return { imported: importedCount };
+  }
 }

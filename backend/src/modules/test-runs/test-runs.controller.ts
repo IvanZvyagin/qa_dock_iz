@@ -39,6 +39,15 @@ export class TestRunsController {
     return this.testRunsService.findOne(projectId, id);
   }
 
+  @Patch(':id/results/bulk')
+  async bulkUpdateResults(
+    @Param('projectId') projectId: string,
+    @Param('id') runId: string,
+    @Body() dto: { resultIds: string[]; status: any },
+  ) {
+    return this.testRunsService.bulkUpdateResults(projectId, runId, dto);
+  }
+
   @Patch(':id/results/:resultId')
   async updateResult(
     @Param('projectId') projectId: string,

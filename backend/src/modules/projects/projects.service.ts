@@ -202,4 +202,115 @@ export class ProjectsService {
       },
     });
   }
+
+  async getAnalytics(projectId: string) {
+    const [cases, runs, plans] = await Promise.all([
+      this.prisma.testCase.findMany({
+        where: { projectId },
+        select: {
+          id: true,
+          numericId: true,
+          title: true,
+          status: true,
+          priority: true,
+          workItemType: true,
+          isAutomated: true,
+        },
+      }),
+      this.prisma.testRun.findMany({
+        where: { projectId },
+        orderBy: { createdAt: 'desc' },
+        take: 15,
+        include: {
+          testResults: {
+            select: {
+              status: true,
+              testCaseId: true,
+              failureReason: true,
+            },
+          },
+        },
+      }),
+      this.prisma.testPlan.count({ where: { projectId } }),
+    ]);
+
+    const totalCases = cases.length;
+    const automatedCases = cases.filter((c) => c.isAutomated).length;
+    const automationRate =
+      totalCases > 0 ? Math.round((automatedCases / totalCases) * 100) : 0;
+
+    const byStatus: Record<string, number> = {};
+    const byPriority: Record<string, number> = {};
+    const byType: Record<string, number> = {};
+    for (const c of cases) {
+      byStatus[c.status] = (byStatus[c.status] || 0) + 1;
+      byPriority[c.priority] = (byPriority[c.priority] || 0) + 1;
+      byType[c.workItemType] = (byType[c.workItemType] || 0) + 1;
+    }
+
+    const recentRuns = runs
+      .slice()
+      .reverse()
+      .map((r) => {
+        const total = r.testResults.length;
+        const passed = r.testResults.filter((x) => x.status === 'PASSED').length;
+        const failed = r.testResults.filter((x) => x.status === 'FAILED').length;
+        const blocked = r.testResults.filter((x) => x.status === 'BLOCKED').length;
+        const skipped = r.testResults.filter((x) => x.status === 'SKIPPED').length;
+        return {
+          id: r.id,
+          title: r.title,
+          createdAt: r.createdAt,
+          total,
+          passed,
+          failed,
+          blocked,
+          skipped,
+          passRate: total > 0 ? Math.round((passed / total) * 100) : 0,
+        };
+      });
+
+    const avgPassRate =
+      recentRuns.length > 0
+        ? Math.round(
+            recentRuns.reduce((acc, r) => acc + r.passRate, 0) / recentRuns.length,
+          )
+        : 0;
+
+    // Top failing test cases
+    const failCounts = new Map<string, number>();
+    for (const r of runs) {
+      for (const res of r.testResults) {
+        if (res.status === 'FAILED') {
+          failCounts.set(res.testCaseId, (failCounts.get(res.testCaseId) || 0) + 1);
+        }
+      }
+    }
+    const caseMap = new Map(cases.map((c) => [c.id, c]));
+    const topFailing = Array.from(failCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([id, count]) => ({
+        id,
+        numericId: caseMap.get(id)?.numericId,
+        title: caseMap.get(id)?.title || 'Удалённый кейс',
+        failCount: count,
+      }));
+
+    return {
+      summary: {
+        totalCases,
+        automatedCases,
+        automationRate,
+        totalPlans: plans,
+        totalRuns: runs.length,
+        avgPassRate,
+      },
+      byStatus,
+      byPriority,
+      byType,
+      recentRuns,
+      topFailing,
+    };
+  }
 }

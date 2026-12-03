@@ -372,6 +372,9 @@ model TestResult {
   actualResult  String?          @map("actual_result")
   executionTime Float?           @map("execution_time") // in seconds (supports fractional values from JUnit XML)
   errorLogs     String?          @map("error_logs")
+  stepResults   Json?            @map("step_results") // Array of { stepId, status, comment }
+  failureReason String?          @map("failure_reason") // PRODUCT_BUG | ENVIRONMENT | FLAKY | OUTDATED
+  defectUrl     String?          @map("defect_url")
   createdAt     DateTime         @default(now()) @map("created_at")
   updatedAt     DateTime         @updatedAt @map("updated_at")
 

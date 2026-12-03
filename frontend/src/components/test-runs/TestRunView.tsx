@@ -22,14 +22,23 @@ import { CardsSkeleton } from '../ui/Skeleton';
 import { useToast } from '../ui/Toast';
 
 export const TestRunView: React.FC = () => {
-  const { currentProject, setActiveTab } = useAppStore();
+  const { currentProject, setActiveTab, activeTestRunId } = useAppStore();
   const queryClient = useQueryClient();
   const toast = useToast();
 
-  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [activeRunId, setActiveRunId] = useState<string | null>(activeTestRunId);
   const [selectedResultId, setSelectedResultId] = useState<string | null>(null);
   const [actualResultNote, setActualResultNote] = useState('');
   const [errorLogs, setErrorLogs] = useState('');
+  const [stepResults, setStepResults] = useState<Record<string, string>>({});
+  const [failureReason, setFailureReason] = useState('');
+  const [defectUrl, setDefectUrl] = useState('');
+
+  useEffect(() => {
+    if (activeTestRunId) {
+      setActiveRunId(activeTestRunId);
+    }
+  }, [activeTestRunId]);
   const [isCreatingRun, setIsCreatingRun] = useState(false);
   const [newRunTitle, setNewRunTitle] = useState('');
   const [newRunEnv, setNewRunEnv] = useState('staging');
@@ -120,17 +129,26 @@ export const TestRunView: React.FC = () => {
       status,
       actualResult,
       errorLogs,
+      stepResults: sr,
+      failureReason: fr,
+      defectUrl: du,
     }: {
       resultId: string;
       status: string;
       actualResult?: string;
       errorLogs?: string;
+      stepResults?: Record<string, string>;
+      failureReason?: string;
+      defectUrl?: string;
     }) => {
       if (!currentProject?.id || !activeRunId) return;
       await api.patch(`/projects/${currentProject.id}/test-runs/${activeRunId}/results/${resultId}`, {
         status,
         actualResult,
         errorLogs,
+        stepResults: sr,
+        failureReason: fr || undefined,
+        defectUrl: du || undefined,
       });
     },
     onSuccess: (_, vars) => {
@@ -162,6 +180,20 @@ export const TestRunView: React.FC = () => {
 
   const selectedResult = runDetails?.testResults?.find((r: any) => r.id === selectedResultId) ||
     runDetails?.testResults?.[0];
+
+  useEffect(() => {
+    if (selectedResult) {
+      setActualResultNote(selectedResult.actualResult || '');
+      setErrorLogs(selectedResult.errorLogs || '');
+      setStepResults(
+        selectedResult.stepResults && typeof selectedResult.stepResults === 'object'
+          ? selectedResult.stepResults
+          : {},
+      );
+      setFailureReason(selectedResult.failureReason || '');
+      setDefectUrl(selectedResult.defectUrl || '');
+    }
+  }, [selectedResult?.id]);
 
   const handleOpenCreateModal = () => {
     setIsCreatingRun(true);
@@ -208,8 +240,11 @@ export const TestRunView: React.FC = () => {
     updateResultMutation.mutate({
       resultId: selectedResult.id,
       status,
-      actualResult: actualResultNote || undefined,
-      errorLogs: errorLogs || undefined,
+      actualResult: actualResultNote,
+      errorLogs,
+      stepResults,
+      failureReason,
+      defectUrl,
     });
   };
 
@@ -421,6 +456,38 @@ export const TestRunView: React.FC = () => {
                               {step.expectedResult}
                             </div>
                           </div>
+                          {/* Per-step status buttons */}
+                          <div className="flex items-center gap-1 shrink-0">
+                            {[
+                              { st: 'PASSED', label: '✓', cls: 'bg-emerald-600 text-white' },
+                              { st: 'FAILED', label: '✕', cls: 'bg-rose-600 text-white' },
+                              { st: 'BLOCKED', label: '⊘', cls: 'bg-amber-600 text-white' },
+                              { st: 'SKIPPED', label: '⏭', cls: 'bg-slate-600 text-white' },
+                            ].map((btn) => {
+                              const active = stepResults[step.id || String(idx)] === btn.st;
+                              return (
+                                <button
+                                  key={btn.st}
+                                  type="button"
+                                  onClick={() =>
+                                    setStepResults((prev) => ({
+                                      ...prev,
+                                      [step.id || String(idx)]: btn.st,
+                                    }))
+                                  }
+                                  className={cn(
+                                    'w-6 h-6 rounded text-[11px] font-bold border transition-colors',
+                                    active
+                                      ? `${btn.cls} border-transparent`
+                                      : 'bg-slate-900/60 border-slate-700 text-slate-400 hover:text-white',
+                                  )}
+                                  title={btn.st}
+                                >
+                                  {btn.label}
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
 
                         {/* Nested sub-steps */}
@@ -460,6 +527,37 @@ export const TestRunView: React.FC = () => {
                     onChange={(e) => setActualResultNote(e.target.value)}
                     className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-indigo-500 resize-none transition-colors"
                   />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Причина падения / блокировки
+                    </label>
+                    <select
+                      value={failureReason}
+                      onChange={(e) => setFailureReason(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                    >
+                      <option value="">Не указана</option>
+                      <option value="PRODUCT_BUG">Баг продукта</option>
+                      <option value="ENVIRONMENT">Проблема окружения</option>
+                      <option value="FLAKY">Нестабильный тест (Flaky)</option>
+                      <option value="OUTDATED">Устаревший тест-кейс</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Ссылка на дефект (Jira / YouTrack)
+                    </label>
+                    <input
+                      type="url"
+                      placeholder="https://jira.company.ru/browse/BUG-123"
+                      value={defectUrl}
+                      onChange={(e) => setDefectUrl(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
                 </div>
 
                 <div className="space-y-1">

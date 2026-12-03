@@ -51,6 +51,11 @@ export class ProjectsController {
     return this.projectsService.remove(id);
   }
 
+  @Get(':id/analytics')
+  async getAnalytics(@Param('id') id: string) {
+    return this.projectsService.getAnalytics(id);
+  }
+
   @Get(':id/members')
   async getMembers(@Param('id') id: string) {
     return this.projectsService.getMembers(id);

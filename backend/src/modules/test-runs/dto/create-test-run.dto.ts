@@ -35,4 +35,15 @@ export class UpdateTestResultDto {
   @IsOptional()
   @IsNumber()
   executionTime?: number;
+
+  @IsOptional()
+  stepResults?: any;
+
+  @IsOptional()
+  @IsString()
+  failureReason?: string;
+
+  @IsOptional()
+  @IsString()
+  defectUrl?: string;
 }

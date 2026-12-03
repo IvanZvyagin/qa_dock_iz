@@ -18,12 +18,14 @@ import {
   Columns3,
   X,
   ListChecks,
+  Upload,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { api } from '../../lib/api';
 import { cn, getPriorityColor, getStatusColor, getPriorityLabel, getStatusLabel } from '../../lib/utils';
 import { SuiteTree } from './SuiteTree';
 import { FilterDrawer, TestCaseFilters } from './FilterDrawer';
+import { ImportExportModal } from './ImportExportModal';
 import { TableSkeleton } from '../ui/Skeleton';
 import { useToast } from '../ui/Toast';
 
@@ -90,6 +92,7 @@ export const TestCaseGrid: React.FC = () => {
 
   // Test IT Toolbar state
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = useState(false);
+  const [isImportExportOpen, setIsImportExportOpen] = useState(false);
   const [isColumnsOpen, setIsColumnsOpen] = useState(false);
   const [visibleColumns, setVisibleColumns] = useState<Record<ColumnKey, boolean>>(DEFAULT_COLUMNS);
   const [groupBy, setGroupBy] = useState<'' | 'priority' | 'status' | 'suite'>('');
@@ -332,6 +335,15 @@ export const TestCaseGrid: React.FC = () => {
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Создать</span>
+            </button>
+
+            <button
+              onClick={() => setIsImportExportOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-[#1b1e24] dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded text-xs font-medium transition-colors cursor-pointer"
+              title="Импорт из Test IT (CSV/JSON) и Экспорт"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Импорт / Экспорт</span>
             </button>
 
             <div className="relative w-52 sm:w-64">
@@ -858,6 +870,16 @@ export const TestCaseGrid: React.FC = () => {
         tags={tags}
         suites={availableSuites}
       />
+
+      {currentProject?.id && (
+        <ImportExportModal
+          isOpen={isImportExportOpen}
+          onClose={() => setIsImportExportOpen(false)}
+          projectId={currentProject.id}
+          defaultSuiteId={selectedSuiteId}
+          currentCases={items}
+        />
+      )}
     </div>
   );
 };
