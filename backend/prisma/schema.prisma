@@ -104,6 +104,7 @@ model User {
   auditLogs        AuditLog[]
   comments         Comment[]
   savedFilters     SavedFilter[]
+  notifications    Notification[]
 
   @@map("users")
 }
@@ -131,6 +132,8 @@ model Project {
   customFields   CustomField[]
   savedFilters   SavedFilter[]
   parameters     ProjectParameter[]
+  autoTests      AutoTest[]
+  integrations   ProjectIntegration[]
 
   @@map("projects")
 }
@@ -207,6 +210,7 @@ model TestCase {
   attachments    Attachment[]
   testPoints     TestPoint[]
   comments       Comment[]
+  autoTests      AutoTest[]
 
   @@index([projectId, suiteId])
   @@index([projectId, automationId])
@@ -553,4 +557,67 @@ model Webhook {
 
   @@index([projectId])
   @@map("webhooks")
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  projectId String?  @map("project_id")
+  type      String   // MENTION | TEST_RUN_COMPLETED | TEST_RUN_FAILED | ASSIGNMENT | SYSTEM
+  title     String
+  message   String
+  link      String?
+  isRead    Boolean  @default(false) @map("is_read")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@map("notifications")
+}
+
+model AutoTest {
+  id           String            @id @default(uuid())
+  projectId    String            @map("project_id")
+  externalId   String            @map("external_id")
+  name         String
+  classname    String?
+  namespace    String?
+  testCaseId   String?           @map("test_case_id")
+  lastStatus   TestResultStatus? @map("last_status")
+  lastDuration Float?            @map("last_duration")
+  lastRunAt    DateTime?         @map("last_run_at")
+  totalRuns    Int               @default(0) @map("total_runs")
+  failedRuns   Int               @default(0) @map("failed_runs")
+  flakyCount   Int               @default(0) @map("flaky_count")
+  isFlaky      Boolean           @default(false) @map("is_flaky")
+  createdAt    DateTime          @default(now()) @map("created_at")
+  updatedAt    DateTime          @updatedAt @map("updated_at")
+
+  project      Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  testCase     TestCase?         @relation(fields: [testCaseId], references: [id], onDelete: SetNull)
+
+  @@unique([projectId, externalId])
+  @@index([projectId, isFlaky])
+  @@map("auto_tests")
+}
+
+model ProjectIntegration {
+  id         String   @id @default(uuid())
+  projectId  String   @map("project_id")
+  type       String   // JIRA | YOUTRACK | CICD_WEBHOOK
+  name       String
+  baseUrl    String   @map("base_url")
+  projectKey String?  @map("project_key")
+  apiToken   String?  @map("api_token")
+  username   String?
+  isActive   Boolean  @default(true) @map("is_active")
+  config     Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  project    Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, type])
+  @@map("project_integrations")
 }

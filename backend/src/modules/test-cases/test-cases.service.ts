@@ -2,16 +2,21 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { CreateTestCaseDto } from './dto/create-test-case.dto';
 import { UpdateTestCaseDto } from './dto/update-test-case.dto';
 import { BulkActionDto, FilterTestCaseDto } from './dto/filter-test-case.dto';
 
 @Injectable()
 export class TestCasesService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    @Optional() private readonly notifications?: NotificationsService,
+  ) {}
 
   async create(projectId: string, dto: CreateTestCaseDto, userId?: string) {
     const project = await this.prisma.project.findUnique({
@@ -418,11 +423,11 @@ export class TestCasesService {
     userId: string,
     dto: { content: string; mentions?: string[] },
   ) {
-    await this.findOne(projectId, testCaseId);
+    const tc = await this.findOne(projectId, testCaseId);
     if (!dto.content?.trim()) {
       throw new BadRequestException('Текст комментария не может быть пустым');
     }
-    return this.prisma.comment.create({
+    const comment = await this.prisma.comment.create({
       data: {
         testCaseId,
         authorId: userId || null,
@@ -433,6 +438,16 @@ export class TestCasesService {
         author: { select: { id: true, name: true, email: true } },
       },
     });
+    if (this.notifications && comment.mentions.length > 0) {
+      await this.notifications.notifyMentions(
+        projectId,
+        testCaseId,
+        tc.title,
+        comment.author?.name || 'Пользователь',
+        comment.mentions,
+      );
+    }
+    return comment;
   }
 
   async deleteComment(projectId: string, testCaseId: string, commentId: string) {

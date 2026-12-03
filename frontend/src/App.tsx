@@ -14,7 +14,7 @@ import { ProjectSettingsView } from './components/settings/ProjectSettingsView';
 import { AdminView } from './components/admin/AdminView';
 import { UserProfileModal } from './components/profile/UserProfileModal';
 import { HotkeysModal } from './components/ui/HotkeysModal';
-import { AutomationWebhookGuide } from './components/automation/AutomationWebhookGuide';
+import { AutotestsView } from './components/automation/AutotestsView';
 import { CreateProjectModal } from './components/projects/CreateProjectModal';
 import { AuthModal } from './components/auth/AuthModal';
 import { ToastProvider } from './components/ui/Toast';
@@ -208,7 +208,7 @@ const MainDashboard: React.FC = () => {
         {activeTab === 'test-runs' && <TestRunView />}
         {activeTab === 'configurations' && <ConfigurationsView />}
         {activeTab === 'analytics' && <AnalyticsView />}
-        {activeTab === 'automation' && <AutomationWebhookGuide />}
+        {activeTab === 'automation' && <AutotestsView />}
         {activeTab === 'settings' && <ProjectSettingsView />}
         {activeTab === 'admin' && <AdminView />}
 

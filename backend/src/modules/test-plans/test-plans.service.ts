@@ -4,12 +4,14 @@ import { CreateTestPlanDto } from './dto/create-test-plan.dto';
 import { UpdateTestPlanDto } from './dto/update-test-plan.dto';
 import { Role, TestPointStatus, TestResultStatus, TestRunStatus } from '@prisma/client';
 import { AuditService } from '../admin/audit.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 @Injectable()
 export class TestPlansService {
   constructor(
     private prisma: PrismaService,
     @Optional() private readonly audit?: AuditService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   async create(projectId: string, dto: CreateTestPlanDto) {
@@ -380,6 +382,17 @@ export class TestPlansService {
       where: { id: { in: dto.pointIds }, testPlanId: planId },
       data,
     });
+
+    if (this.notifications && dto.assigneeId) {
+      await this.notifications.createNotification({
+        userId: dto.assigneeId,
+        projectId,
+        type: 'ASSIGNMENT',
+        title: `Назначение в тест-плане «${plan.title}»`,
+        message: `Вам назначено тест-поинтов: ${res.count}`,
+        link: `test-plan:${planId}`,
+      });
+    }
 
     return { updated: res.count };
   }

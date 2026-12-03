@@ -570,6 +570,28 @@ export const TestPlansView: React.FC = () => {
               </button>
 
               <button
+                onClick={async () => {
+                  try {
+                    const res = await api.post(`/projects/${currentProject!.id}/automation/trigger`, {
+                      testPlanId: selectedPlanId,
+                    });
+                    if (res.data?.triggered) {
+                      toast.success(`CI/CD пайплайн запущен (${res.data.integrationName})`);
+                    } else {
+                      toast.error(`CI/CD ответил ошибкой: ${res.data?.error || res.data?.httpStatus}`);
+                    }
+                  } catch (err: any) {
+                    toast.error(err.response?.data?.message || 'Настройте CICD_WEBHOOK в Настройках → Интеграции');
+                  }
+                }}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-800 text-slate-300 hover:bg-slate-800 text-xs font-medium transition-colors"
+                title="Запустить CI/CD пайплайн для этого тест-плана"
+              >
+                <Play className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Запустить CI/CD</span>
+              </button>
+
+              <button
                 onClick={() => toggleLockMutation.mutate(!selectedPlan?.isLocked)}
                 disabled={toggleLockMutation.isPending}
                 className={cn(

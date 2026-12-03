@@ -13,6 +13,7 @@ import {
   Tag as TagIcon,
   Sliders,
   Archive,
+  Plug,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { api } from '../../lib/api';
@@ -44,7 +45,13 @@ export const ProjectSettingsView: React.FC = () => {
       (m: any) => m.userId === user?.id && m.role === 'ADMIN',
     );
 
-  const [tab, setTab] = useState<'general' | 'members' | 'tags' | 'custom-fields' | 'tokens' | 'webhooks'>('general');
+  const [tab, setTab] = useState<'general' | 'members' | 'tags' | 'custom-fields' | 'tokens' | 'webhooks' | 'integrations'>('general');
+  const [intType, setIntType] = useState<'JIRA' | 'YOUTRACK' | 'CICD_WEBHOOK'>('JIRA');
+  const [intName, setIntName] = useState('');
+  const [intBaseUrl, setIntBaseUrl] = useState('');
+  const [intProjectKey, setIntProjectKey] = useState('');
+  const [intUsername, setIntUsername] = useState('');
+  const [intApiToken, setIntApiToken] = useState('');
 
   // Tags state
   const [newTagName, setNewTagName] = useState('');
@@ -119,6 +126,42 @@ export const ProjectSettingsView: React.FC = () => {
       return (await api.get(`/projects/${currentProject.id}/tags`)).data;
     },
     enabled: !!currentProject?.id && tab === 'tags',
+  });
+
+  const { data: integrations = [] } = useQuery<any[]>({
+    queryKey: ['integrations', currentProject?.id],
+    queryFn: async () => (await api.get(`/projects/${currentProject!.id}/integrations`)).data,
+    enabled: !!currentProject?.id && tab === 'integrations',
+  });
+
+  const createIntegrationMutation = useMutation({
+    mutationFn: () =>
+      api.post(`/projects/${currentProject?.id}/integrations`, {
+        type: intType,
+        name: intName,
+        baseUrl: intBaseUrl,
+        projectKey: intProjectKey || undefined,
+        username: intUsername || undefined,
+        apiToken: intApiToken || undefined,
+      }),
+    onSuccess: () => {
+      toast.success('Интеграция добавлена');
+      setIntName('');
+      setIntBaseUrl('');
+      setIntProjectKey('');
+      setIntUsername('');
+      setIntApiToken('');
+      queryClient.invalidateQueries({ queryKey: ['integrations', currentProject?.id] });
+    },
+    onError: (err: any) => toast.error(err.response?.data?.message || 'Ошибка добавления интеграции'),
+  });
+
+  const deleteIntegrationMutation = useMutation({
+    mutationFn: (id: string) => api.delete(`/projects/${currentProject?.id}/integrations/${id}`),
+    onSuccess: () => {
+      toast.success('Интеграция удалена');
+      queryClient.invalidateQueries({ queryKey: ['integrations', currentProject?.id] });
+    },
   });
 
   const { data: customFields = [] } = useQuery<any[]>({
@@ -354,6 +397,7 @@ export const ProjectSettingsView: React.FC = () => {
             { id: 'custom-fields' as const, label: 'Кастомные поля', icon: Sliders },
             { id: 'tokens' as const, label: 'API-токены', icon: Key },
             { id: 'webhooks' as const, label: 'Вебхуки', icon: Webhook },
+            { id: 'integrations' as const, label: 'Интеграции', icon: Plug },
           ].map((t) => {
             const Icon = t.icon;
             return (
@@ -850,6 +894,99 @@ export const ProjectSettingsView: React.FC = () => {
                       className="p-1 text-slate-400 hover:text-rose-500"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {tab === 'integrations' && (
+          <div className="space-y-6">
+            <div className="bg-white dark:bg-[#111318] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Добавить интеграцию (Jira / YouTrack / CI/CD Pipeline)
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <select
+                  value={intType}
+                  onChange={(e) => setIntType(e.target.value as any)}
+                  className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs"
+                >
+                  <option value="JIRA">Jira (баг-трекер)</option>
+                  <option value="YOUTRACK">YouTrack (баг-трекер)</option>
+                  <option value="CICD_WEBHOOK">CI/CD Pipeline Webhook</option>
+                </select>
+                <input
+                  value={intName}
+                  onChange={(e) => setIntName(e.target.value)}
+                  placeholder="Название (например, Jira Prod)"
+                  className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs"
+                />
+                <input
+                  value={intBaseUrl}
+                  onChange={(e) => setIntBaseUrl(e.target.value)}
+                  placeholder={intType === 'CICD_WEBHOOK' ? 'https://ci.company.ru/trigger' : 'https://jira.company.ru'}
+                  className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs"
+                />
+                {intType !== 'CICD_WEBHOOK' && (
+                  <input
+                    value={intProjectKey}
+                    onChange={(e) => setIntProjectKey(e.target.value)}
+                    placeholder="Ключ проекта (например, QAD)"
+                    className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs"
+                  />
+                )}
+                {intType === 'JIRA' && (
+                  <input
+                    value={intUsername}
+                    onChange={(e) => setIntUsername(e.target.value)}
+                    placeholder="Email / Username (опционально)"
+                    className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs"
+                  />
+                )}
+                <input
+                  type="password"
+                  value={intApiToken}
+                  onChange={(e) => setIntApiToken(e.target.value)}
+                  placeholder="API Token / Bearer (опционально)"
+                  className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs"
+                />
+              </div>
+              <button
+                onClick={() => createIntegrationMutation.mutate()}
+                disabled={!intName.trim() || !intBaseUrl.trim() || createIntegrationMutation.isPending}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium disabled:opacity-50"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Добавить интеграцию
+              </button>
+            </div>
+
+            <div className="bg-white dark:bg-[#111318] border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-200 dark:divide-slate-800">
+              {integrations.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500">Интеграции не настроены</div>
+              ) : (
+                integrations.map((item: any) => (
+                  <div key={item.id} className="p-4 flex items-center justify-between">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-indigo-500/15 text-indigo-400">
+                          {item.type}
+                        </span>
+                        <span className="text-sm font-medium text-slate-900 dark:text-slate-100">{item.name}</span>
+                        {item.projectKey && (
+                          <span className="text-xs font-mono text-slate-500">({item.projectKey})</span>
+                        )}
+                      </div>
+                      <div className="text-xs text-slate-500 mt-0.5">{item.baseUrl}</div>
+                    </div>
+                    <button
+                      onClick={() => deleteIntegrationMutation.mutate(item.id)}
+                      className="p-1.5 text-slate-400 hover:text-rose-500"
+                    >
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 ))

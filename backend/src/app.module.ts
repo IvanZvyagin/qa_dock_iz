@@ -12,6 +12,8 @@ import { AutomationIntegrationModule } from './modules/automation-integration/au
 import { TestSuitesModule } from './modules/test-suites/test-suites.module';
 import { ConfigurationsModule } from './modules/configurations/configurations.module';
 import { AdminModule } from './modules/admin/admin.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
+import { IntegrationsModule } from './modules/integrations/integrations.module';
 
 @Module({
   imports: [
@@ -21,6 +23,7 @@ import { AdminModule } from './modules/admin/admin.module';
     }),
     PrismaModule,
     AdminModule,
+    NotificationsModule,
     AuthModule,
     ProjectsModule,
     TestSuitesModule,
@@ -30,6 +33,7 @@ import { AdminModule } from './modules/admin/admin.module';
     TestRunsModule,
     ConfigurationsModule,
     AutomationIntegrationModule,
+    IntegrationsModule,
   ],
 })
 export class AppModule {}

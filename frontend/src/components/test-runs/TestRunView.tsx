@@ -15,6 +15,7 @@ import {
   Square,
   ArrowLeft,
   Trash2,
+  Bug,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { api } from '../../lib/api';
@@ -52,6 +53,31 @@ export const TestRunView: React.FC = () => {
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
   const [selectedPlanId, setSelectedPlanId] = useState<string>('');
   const [runError, setRunError] = useState<string | null>(null);
+
+  const { data: integrations = [] } = useQuery<any[]>({
+    queryKey: ['integrations', currentProject?.id],
+    queryFn: async () => (await api.get(`/projects/${currentProject!.id}/integrations`)).data,
+    enabled: Boolean(currentProject?.id),
+  });
+  const issueTrackers = integrations.filter((i: any) => i.isActive && (i.type === 'JIRA' || i.type === 'YOUTRACK'));
+
+  const handleCreateBug = async (trackerId: string) => {
+    if (!currentProject?.id || !selectedResult) return;
+    try {
+      const res = await api.post(`/projects/${currentProject.id}/integrations/${trackerId}/create-issue`, {
+        summary: `[QA Dock] Failed: ${selectedResult.testCase?.title || 'Test Case'}`,
+        description: `Test Run: ${activeRunId || ''}\nError:\n${errorLogs || actualResultNote || 'No details'}`,
+        testResultId: selectedResult.id,
+      });
+      if (res.data?.issueUrl) {
+        setDefectUrl(res.data.issueUrl);
+        toast.success(res.data.mode === 'api' ? `Баг создан: ${res.data.issueKey}` : 'Открыта форма создания бага');
+        window.open(res.data.issueUrl, '_blank', 'noopener,noreferrer');
+      }
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Не удалось создать баг');
+    }
+  };
 
   // Fetch all runs
   const { data: runs = [], isLoading: isLoadingRuns } = useQuery({
@@ -617,9 +643,21 @@ export const TestRunView: React.FC = () => {
                     </select>
                   </div>
                   <div className="space-y-1">
-                    <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                      Ссылка на дефект (Jira / YouTrack)
-                    </label>
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Ссылка на дефект (Jira / YouTrack)
+                      </label>
+                      {issueTrackers.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleCreateBug(issueTrackers[0].id)}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-500 hover:text-rose-400"
+                        >
+                          <Bug className="w-3 h-3" />
+                          Создать баг ({issueTrackers[0].name})
+                        </button>
+                      )}
+                    </div>
                     <input
                       type="url"
                       placeholder="https://jira.company.ru/browse/BUG-123"

@@ -22,6 +22,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { useAppStore, Project } from '../../store/useAppStore';
 import { ThemeToggle } from './ThemeToggle';
+import { NotificationBell } from './NotificationBell';
 
 interface AppLayoutProps {
   children: React.ReactNode;
@@ -324,6 +325,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
           </div>
 
           <div className="flex items-center gap-2.5">
+            <NotificationBell />
             <button
               onClick={openHotkeysModal}
               className="p-1.5 rounded-lg border text-xs transition-all bg-white hover:bg-slate-50 text-slate-600 border-slate-300 dark:bg-slate-800/80 dark:hover:bg-slate-800 dark:text-slate-300 dark:border-slate-700/80 shadow-2xs"

@@ -11,6 +11,7 @@ import {
   AutomationTestCaseResultDto,
 } from './dto/automation-json-payload.dto';
 import { TestResultStatus, TestRunStatus, Priority, TestCaseStatus } from '@prisma/client';
+import { NotificationsService } from '../notifications/notifications.service';
 
 export interface ParsedItem {
   automationId?: string;
@@ -26,7 +27,10 @@ export class AutomationIntegrationService {
   private readonly logger = new Logger(AutomationIntegrationService.name);
   private xmlParser: XMLParser;
 
-  constructor(private prisma: PrismaService) {
+  constructor(
+    private prisma: PrismaService,
+    private notifications: NotificationsService,
+  ) {
     this.xmlParser = new XMLParser({
       ignoreAttributes: false,
       attributeNamePrefix: '@_',
@@ -177,6 +181,52 @@ export class AutomationIntegrationService {
         error: item.error,
         actualResult: item.actualResult || (item.status === 'PASSED' ? 'Passed successfully' : item.error),
       });
+
+      // Upsert AutoTest registry entry
+      const extId = item.automationId || item.name || testCase.id;
+      const existingAuto = await this.prisma.autoTest.findUnique({
+        where: { projectId_externalId: { projectId, externalId: extId } },
+      });
+      const isFail = item.status === TestResultStatus.FAILED;
+      if (existingAuto) {
+        const flipped =
+          existingAuto.lastStatus &&
+          existingAuto.lastStatus !== item.status &&
+          (existingAuto.lastStatus === TestResultStatus.FAILED || isFail);
+        const newTotal = existingAuto.totalRuns + 1;
+        const newFailed = existingAuto.failedRuns + (isFail ? 1 : 0);
+        const newFlaky = existingAuto.flakyCount + (flipped ? 1 : 0);
+        await this.prisma.autoTest.update({
+          where: { id: existingAuto.id },
+          data: {
+            name: item.name || existingAuto.name,
+            testCaseId: existingAuto.testCaseId || testCase.id,
+            lastStatus: item.status,
+            lastDuration: item.duration ?? existingAuto.lastDuration,
+            lastRunAt: new Date(),
+            totalRuns: newTotal,
+            failedRuns: newFailed,
+            flakyCount: newFlaky,
+            isFlaky: newFlaky >= 2 || (newTotal >= 4 && newFlaky / newTotal >= 0.2),
+          },
+        });
+      } else {
+        await this.prisma.autoTest.create({
+          data: {
+            projectId,
+            externalId: extId,
+            name: item.name || extId,
+            testCaseId: testCase.id,
+            lastStatus: item.status,
+            lastDuration: item.duration ?? null,
+            lastRunAt: new Date(),
+            totalRuns: 1,
+            failedRuns: isFail ? 1 : 0,
+            flakyCount: 0,
+            isFlaky: false,
+          },
+        });
+      }
     }
 
     // 4. Determine overall TestRun status
@@ -219,6 +269,18 @@ export class AutomationIntegrationService {
     const skipped = testCaseResultPairs.filter((r) => r.status === TestResultStatus.SKIPPED).length;
     const blocked = testCaseResultPairs.filter((r) => r.status === TestResultStatus.BLOCKED).length;
     const totalDuration = testCaseResultPairs.reduce((acc, curr) => acc + (curr.duration || 0), 0);
+
+    // Dispatch webhooks asynchronously
+    this.notifications.dispatchWebhooks(
+      projectId,
+      hasFailures ? 'TEST_RUN_FAILED' : 'TEST_RUN_COMPLETED',
+      {
+        testRunId: testRun.id,
+        title: testRun.title,
+        environment: testRun.environment,
+        summary: { total, passed, failed, skipped, blocked },
+      },
+    );
 
     return {
       success: true,
@@ -320,5 +382,124 @@ export class AutomationIntegrationService {
       this.logger.error('Failed to parse JUnit XML', err);
       throw new BadRequestException(`Malformed JUnit XML: ${err.message}`);
     }
+  }
+
+  async listAutoTests(projectId: string) {
+    const items = await this.prisma.autoTest.findMany({
+      where: { projectId },
+      orderBy: [{ isFlaky: 'desc' }, { updatedAt: 'desc' }],
+      include: {
+        testCase: {
+          select: { id: true, numericId: true, title: true, priority: true },
+        },
+      },
+    });
+    return items.map((at) => ({
+      ...at,
+      flakyRate: at.totalRuns > 0 ? Math.round((at.flakyCount / at.totalRuns) * 100) : 0,
+      failRate: at.totalRuns > 0 ? Math.round((at.failedRuns / at.totalRuns) * 100) : 0,
+    }));
+  }
+
+  async linkAutoTest(projectId: string, autoTestId: string, testCaseId: string | null) {
+    const existing = await this.prisma.autoTest.findFirst({
+      where: { id: autoTestId, projectId },
+    });
+    if (!existing) throw new NotFoundException('AutoTest not found');
+
+    if (testCaseId) {
+      const tc = await this.prisma.testCase.findFirst({
+        where: { id: testCaseId, projectId },
+      });
+      if (!tc) throw new NotFoundException('TestCase not found');
+      await this.prisma.testCase.update({
+        where: { id: tc.id },
+        data: { isAutomated: true, automationId: tc.automationId || existing.externalId },
+      });
+    }
+
+    return this.prisma.autoTest.update({
+      where: { id: autoTestId },
+      data: { testCaseId },
+      include: {
+        testCase: {
+          select: { id: true, numericId: true, title: true, priority: true },
+        },
+      },
+    });
+  }
+
+  async deleteAutoTest(projectId: string, autoTestId: string) {
+    const existing = await this.prisma.autoTest.findFirst({
+      where: { id: autoTestId, projectId },
+    });
+    if (!existing) throw new NotFoundException('AutoTest not found');
+    await this.prisma.autoTest.delete({ where: { id: autoTestId } });
+    return { deleted: true };
+  }
+
+  async triggerPipeline(
+    projectId: string,
+    dto: { integrationId?: string; testPlanId?: string; branch?: string; environment?: string },
+  ) {
+    let targetUrl = '';
+    let token: string | null = null;
+    let integrationName = 'CI/CD Pipeline';
+
+    if (dto.integrationId) {
+      const integration = await this.prisma.projectIntegration.findFirst({
+        where: { id: dto.integrationId, projectId, type: 'CICD_WEBHOOK', isActive: true },
+      });
+      if (!integration) throw new NotFoundException('CI/CD integration not found');
+      targetUrl = integration.baseUrl;
+      token = integration.apiToken;
+      integrationName = integration.name;
+    } else {
+      const integration = await this.prisma.projectIntegration.findFirst({
+        where: { projectId, type: 'CICD_WEBHOOK', isActive: true },
+      });
+      if (!integration) {
+        throw new BadRequestException('No active CICD_WEBHOOK integration configured for this project');
+      }
+      targetUrl = integration.baseUrl;
+      token = integration.apiToken;
+      integrationName = integration.name;
+    }
+
+    const payload = {
+      event: 'TRIGGER_PIPELINE',
+      projectId,
+      testPlanId: dto.testPlanId || null,
+      branch: dto.branch || 'main',
+      environment: dto.environment || 'staging',
+      triggeredAt: new Date().toISOString(),
+    };
+
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    let status = 0;
+    let ok = false;
+    let errorMessage: string | null = null;
+    try {
+      const res = await fetch(targetUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(8000),
+      });
+      status = res.status;
+      ok = res.ok;
+    } catch (err: any) {
+      errorMessage = err?.message || 'Request failed';
+    }
+
+    return {
+      triggered: ok,
+      integrationName,
+      targetUrl,
+      httpStatus: status,
+      error: errorMessage,
+    };
   }
 }

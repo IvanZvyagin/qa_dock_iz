@@ -3,12 +3,14 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CreateTestRunDto, UpdateTestResultDto } from './dto/create-test-run.dto';
 import { Role, TestResultStatus, TestRunStatus } from '@prisma/client';
 import { AuditService } from '../admin/audit.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 @Injectable()
 export class TestRunsService {
   constructor(
     private prisma: PrismaService,
     @Optional() private readonly audit?: AuditService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   async create(projectId: string, userId: string, dto: CreateTestRunDto) {
@@ -185,10 +187,30 @@ export class TestRunsService {
     });
 
     if (remaining === 0) {
-      await this.prisma.testRun.update({
+      const completedRun = await this.prisma.testRun.update({
         where: { id: runId },
         data: { status: TestRunStatus.COMPLETED },
       });
+      if (this.notifications) {
+        const failedCount = await this.prisma.testResult.count({
+          where: { testRunId: runId, status: TestResultStatus.FAILED },
+        });
+        this.notifications.dispatchWebhooks(
+          projectId,
+          failedCount > 0 ? 'TEST_RUN_FAILED' : 'TEST_RUN_COMPLETED',
+          { testRunId: runId, title: completedRun.title, failedCount },
+        );
+        if (completedRun.createdById) {
+          await this.notifications.createNotification({
+            userId: completedRun.createdById,
+            projectId,
+            type: failedCount > 0 ? 'TEST_RUN_FAILED' : 'TEST_RUN_COMPLETED',
+            title: `Тест-ран завершён: ${completedRun.title}`,
+            message: failedCount > 0 ? `Обнаружено падений: ${failedCount}` : 'Все тесты пройдены успешно',
+            link: `test-run:${runId}`,
+          });
+        }
+      }
     }
 
     return updated;
@@ -226,10 +248,30 @@ export class TestRunsService {
       where: { testRunId: runId, status: TestResultStatus.BLOCKED },
     });
     if (remaining === 0) {
-      await this.prisma.testRun.update({
+      const completedRun = await this.prisma.testRun.update({
         where: { id: runId },
         data: { status: TestRunStatus.COMPLETED },
       });
+      if (this.notifications) {
+        const failedCount = await this.prisma.testResult.count({
+          where: { testRunId: runId, status: TestResultStatus.FAILED },
+        });
+        this.notifications.dispatchWebhooks(
+          projectId,
+          failedCount > 0 ? 'TEST_RUN_FAILED' : 'TEST_RUN_COMPLETED',
+          { testRunId: runId, title: completedRun.title, failedCount },
+        );
+        if (completedRun.createdById) {
+          await this.notifications.createNotification({
+            userId: completedRun.createdById,
+            projectId,
+            type: failedCount > 0 ? 'TEST_RUN_FAILED' : 'TEST_RUN_COMPLETED',
+            title: `Тест-ран завершён: ${completedRun.title}`,
+            message: failedCount > 0 ? `Обнаружено падений: ${failedCount}` : 'Все тесты пройдены успешно',
+            link: `test-run:${runId}`,
+          });
+        }
+      }
     }
 
     return { updated: res.count };
