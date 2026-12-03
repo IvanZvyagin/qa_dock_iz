@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
@@ -42,5 +42,45 @@ export class AuthController {
   @Get('me')
   async getMe(@CurrentUser('id') userId: string) {
     return this.authService.getMe(userId);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Patch('profile')
+  async updateProfile(@CurrentUser('id') userId: string, @Body() body: { name?: string }) {
+    return this.authService.updateProfile(userId, body);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('change-password')
+  @HttpCode(HttpStatus.OK)
+  async changePassword(
+    @CurrentUser('id') userId: string,
+    @Body() body: { currentPassword?: string; newPassword: string },
+  ) {
+    return this.authService.changePassword(userId, body);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('tokens')
+  async getPersonalTokens(@CurrentUser('id') userId: string) {
+    return this.authService.getPersonalTokens(userId);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('tokens')
+  async createPersonalToken(@CurrentUser('id') userId: string, @Body() body: { name: string }) {
+    return this.authService.createPersonalToken(userId, body.name);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Delete('tokens/:tokenId')
+  async deletePersonalToken(@CurrentUser('id') userId: string, @Param('tokenId') tokenId: string) {
+    return this.authService.deletePersonalToken(userId, tokenId);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Delete('me')
+  async deleteMe(@CurrentUser('id') userId: string) {
+    return this.authService.deleteMe(userId);
   }
 }

@@ -604,6 +604,19 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
     }
   };
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (!isSaving && !isLoading) {
+          submitSave(false);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
   const renderSimpleStepSection = (
     label: string,
     list: SimpleStep[],

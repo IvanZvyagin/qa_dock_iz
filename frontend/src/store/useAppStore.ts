@@ -45,22 +45,35 @@ if (typeof window !== 'undefined') {
   });
 }
 
+export type ActiveTab =
+  | 'test-cases'
+  | 'test-plans'
+  | 'test-runs'
+  | 'configurations'
+  | 'analytics'
+  | 'automation'
+  | 'settings'
+  | 'admin';
+
 interface AppState {
   user: User | null;
   token: string | null;
   theme: ThemeMode;
   currentProject: Project | null;
-  activeTab: 'test-cases' | 'test-plans' | 'test-runs' | 'configurations' | 'analytics' | 'automation' | 'settings';
+  activeTab: ActiveTab;
   isEditorOpen: boolean;
   editingTestCaseId: string | null;
   activeTestRunId: string | null;
   isAuthModalOpen: boolean;
+  isProfileModalOpen: boolean;
+  isHotkeysModalOpen: boolean;
 
   setTheme: (theme: ThemeMode) => void;
   setAuth: (user: User, token: string) => void;
+  updateUser: (patch: Partial<User>) => void;
   logout: () => void;
   setCurrentProject: (project: Project | null) => void;
-  setActiveTab: (tab: 'test-cases' | 'test-plans' | 'test-runs' | 'configurations' | 'analytics' | 'automation' | 'settings') => void;
+  setActiveTab: (tab: ActiveTab) => void;
   selectedSuiteId: string | null;
   setSelectedSuiteId: (suiteId: string | null) => void;
   openEditor: (testCaseId?: string | null) => void;
@@ -68,6 +81,10 @@ interface AppState {
   setActiveTestRunId: (runId: string | null) => void;
   openAuthModal: () => void;
   closeAuthModal: () => void;
+  openProfileModal: () => void;
+  closeProfileModal: () => void;
+  openHotkeysModal: () => void;
+  closeHotkeysModal: () => void;
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -81,6 +98,8 @@ export const useAppStore = create<AppState>((set) => ({
   editingTestCaseId: null,
   activeTestRunId: null,
   isAuthModalOpen: false,
+  isProfileModalOpen: false,
+  isHotkeysModalOpen: false,
 
   setTheme: (theme) => {
     localStorage.setItem('qa_dock_theme', theme);
@@ -91,9 +110,13 @@ export const useAppStore = create<AppState>((set) => ({
     localStorage.setItem('qa_dock_token', token);
     set({ user, token, isAuthModalOpen: false });
   },
+  updateUser: (patch) =>
+    set((state) => ({
+      user: state.user ? { ...state.user, ...patch } : null,
+    })),
   logout: () => {
     localStorage.removeItem('qa_dock_token');
-    set({ user: null, token: null, currentProject: null, selectedSuiteId: null, isAuthModalOpen: true });
+    set({ user: null, token: null, currentProject: null, selectedSuiteId: null, isAuthModalOpen: true, isProfileModalOpen: false });
   },
   setCurrentProject: (project) => set({ currentProject: project, selectedSuiteId: null }),
   setActiveTab: (activeTab) => set({ activeTab, activeTestRunId: null }),
@@ -103,4 +126,8 @@ export const useAppStore = create<AppState>((set) => ({
   setActiveTestRunId: (activeTestRunId) => set({ activeTestRunId, activeTab: 'test-runs' }),
   openAuthModal: () => set({ isAuthModalOpen: true }),
   closeAuthModal: () => set({ isAuthModalOpen: false }),
+  openProfileModal: () => set({ isProfileModalOpen: true }),
+  closeProfileModal: () => set({ isProfileModalOpen: false }),
+  openHotkeysModal: () => set({ isHotkeysModalOpen: true }),
+  closeHotkeysModal: () => set({ isHotkeysModalOpen: false }),
 }));

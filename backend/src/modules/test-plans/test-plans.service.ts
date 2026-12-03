@@ -1,12 +1,16 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateTestPlanDto } from './dto/create-test-plan.dto';
 import { UpdateTestPlanDto } from './dto/update-test-plan.dto';
 import { Role, TestPointStatus, TestResultStatus, TestRunStatus } from '@prisma/client';
+import { AuditService } from '../admin/audit.service';
 
 @Injectable()
 export class TestPlansService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    @Optional() private readonly audit?: AuditService,
+  ) {}
 
   async create(projectId: string, dto: CreateTestPlanDto) {
     const { testCaseIds, configurationIds, startDate, endDate, ...planData } = dto;
@@ -171,8 +175,8 @@ export class TestPlansService {
     return this.findOne(projectId, id);
   }
 
-  async remove(projectId: string, id: string, user?: { id: string; role?: string }) {
-    await this.findOne(projectId, id);
+  async remove(projectId: string, id: string, user?: { id: string; name?: string; role?: string }) {
+    const plan = await this.findOne(projectId, id);
     if (user && user.role !== Role.ADMIN) {
       const member = await this.prisma.projectMember.findUnique({
         where: { projectId_userId: { projectId, userId: user.id } },
@@ -181,9 +185,18 @@ export class TestPlansService {
         throw new ForbiddenException('Удаление тест-плана доступно только администратору');
       }
     }
-    return this.prisma.testPlan.delete({
+    const deleted = await this.prisma.testPlan.delete({
       where: { id },
     });
+    await this.audit?.log({
+      userId: user?.id,
+      userName: user?.name,
+      action: 'TEST_PLAN_DELETED',
+      entityType: 'TEST_PLAN',
+      entityId: id,
+      details: { title: plan.title, projectId },
+    });
+    return deleted;
   }
 
   // --- Test Plan Suites ---
