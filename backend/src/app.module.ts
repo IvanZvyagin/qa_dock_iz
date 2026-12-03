@@ -11,6 +11,7 @@ import { AutomationIntegrationModule } from './modules/automation-integration/au
 
 import { TestSuitesModule } from './modules/test-suites/test-suites.module';
 import { ConfigurationsModule } from './modules/configurations/configurations.module';
+import { AdminModule } from './modules/admin/admin.module';
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { ConfigurationsModule } from './modules/configurations/configurations.mo
       envFilePath: ['.env', '../.env'],
     }),
     PrismaModule,
+    AdminModule,
     AuthModule,
     ProjectsModule,
     TestSuitesModule,

@@ -13,6 +13,8 @@ import {
   SlidersHorizontal,
   BarChart3,
   Settings,
+  ShieldAlert,
+  Keyboard,
 } from 'lucide-react';
 import { useAppStore, Project } from '../../store/useAppStore';
 import { ThemeToggle } from './ThemeToggle';
@@ -38,6 +40,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
     user,
     logout,
     openAuthModal,
+    openProfileModal,
+    openHotkeysModal,
   } = useAppStore();
 
   const [isProjectDropdownOpen, setIsProjectDropdownOpen] = useState(false);
@@ -85,6 +89,15 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
       label: 'Настройки',
       icon: Settings,
     },
+    ...(user?.role === 'ADMIN'
+      ? [
+          {
+            id: 'admin' as const,
+            label: 'Администрирование',
+            icon: ShieldAlert,
+          },
+        ]
+      : []),
   ];
 
   const getActiveTabTitle = (tab: string) => {
@@ -103,6 +116,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
         return 'CI/CD Автоматизация';
       case 'settings':
         return 'Настройки проекта';
+      case 'admin':
+        return 'Администрирование';
       default:
         return 'Раздел';
     }
@@ -220,8 +235,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
         <div className="p-3 border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-50/50 dark:bg-[#141619]">
           <div className="flex items-center justify-between">
             <div
-              onClick={openAuthModal}
-              title="Нажмите для смены аккаунта"
+              onClick={openProfileModal}
+              title="Открыть профиль пользователя"
               className="flex items-center gap-2.5 overflow-hidden cursor-pointer hover:opacity-85 transition-opacity"
             >
               <div className="w-7 h-7 rounded-lg bg-indigo-600 dark:bg-indigo-500 flex items-center justify-center text-xs font-bold text-white shrink-0 shadow-2xs">
@@ -258,6 +273,14 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
           </div>
 
           <div className="flex items-center gap-2.5">
+            <button
+              onClick={openHotkeysModal}
+              className="p-1.5 rounded-lg border text-xs transition-all bg-white hover:bg-slate-50 text-slate-600 border-slate-300 dark:bg-slate-800/80 dark:hover:bg-slate-800 dark:text-slate-300 dark:border-slate-700/80 shadow-2xs"
+              title="Горячие клавиши (?)"
+            >
+              <Keyboard className="w-3.5 h-3.5" />
+            </button>
+
             {/* Dark / Light / System Theme Switcher */}
             <ThemeToggle />
 

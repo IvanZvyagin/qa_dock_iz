@@ -3,16 +3,21 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
 import { Role } from '@prisma/client';
 import * as crypto from 'crypto';
+import { AuditService } from '../admin/audit.service';
 
 @Injectable()
 export class ProjectsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    @Optional() private readonly audit?: AuditService,
+  ) {}
 
   async create(userId: string, dto: CreateProjectDto) {
     const existingKey = await this.prisma.project.findUnique({
@@ -143,8 +148,8 @@ export class ProjectsService {
     });
   }
 
-  async remove(id: string, user?: { id: string; role?: string }) {
-    await this.findOne(id);
+  async remove(id: string, user?: { id: string; name?: string; role?: string }) {
+    const project = await this.findOne(id);
     if (user && user.role !== Role.ADMIN) {
       const member = await this.prisma.projectMember.findUnique({
         where: { projectId_userId: { projectId: id, userId: user.id } },
@@ -153,9 +158,18 @@ export class ProjectsService {
         throw new ForbiddenException('Удаление проекта доступно только администратору');
       }
     }
-    return this.prisma.project.delete({
+    const deleted = await this.prisma.project.delete({
       where: { id },
     });
+    await this.audit?.log({
+      userId: user?.id,
+      userName: user?.name,
+      action: 'PROJECT_DELETED',
+      entityType: 'PROJECT',
+      entityId: id,
+      details: { name: project.name, key: project.key },
+    });
+    return deleted;
   }
 
   async getMembers(projectId: string) {

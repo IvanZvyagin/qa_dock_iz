@@ -1,11 +1,15 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateTestRunDto, UpdateTestResultDto } from './dto/create-test-run.dto';
 import { Role, TestResultStatus, TestRunStatus } from '@prisma/client';
+import { AuditService } from '../admin/audit.service';
 
 @Injectable()
 export class TestRunsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    @Optional() private readonly audit?: AuditService,
+  ) {}
 
   async create(projectId: string, userId: string, dto: CreateTestRunDto) {
     let caseIds = dto.testCaseIds || [];
@@ -231,8 +235,8 @@ export class TestRunsService {
     return { updated: res.count };
   }
 
-  async remove(projectId: string, id: string, user?: { id: string; role?: string }) {
-    await this.findOne(projectId, id);
+  async remove(projectId: string, id: string, user?: { id: string; name?: string; role?: string }) {
+    const run = await this.findOne(projectId, id);
     if (user && user.role !== Role.ADMIN) {
       const member = await this.prisma.projectMember.findUnique({
         where: { projectId_userId: { projectId, userId: user.id } },
@@ -241,6 +245,15 @@ export class TestRunsService {
         throw new ForbiddenException('Удаление тест-рана доступно только администратору');
       }
     }
-    return this.prisma.testRun.delete({ where: { id } });
+    const deleted = await this.prisma.testRun.delete({ where: { id } });
+    await this.audit?.log({
+      userId: user?.id,
+      userName: user?.name,
+      action: 'TEST_RUN_DELETED',
+      entityType: 'TEST_RUN',
+      entityId: id,
+      details: { title: run.title, projectId },
+    });
+    return deleted;
   }
 }

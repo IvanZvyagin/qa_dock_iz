@@ -271,6 +271,40 @@ export const TestRunView: React.FC = () => {
     });
   };
 
+  // Hotkeys P / F / B / S for quick status in active test run
+  useEffect(() => {
+    if (!activeRunId || !selectedResult) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'p') {
+        e.preventDefault();
+        handleSetStatus('PASSED');
+      } else if (key === 'f') {
+        e.preventDefault();
+        handleSetStatus('FAILED');
+      } else if (key === 'b') {
+        e.preventDefault();
+        handleSetStatus('BLOCKED');
+      } else if (key === 's') {
+        e.preventDefault();
+        handleSetStatus('SKIPPED');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
   // If viewing active run execution screen
   if (activeRunId && runDetails) {
     const stats = runDetails.stats || { total: 0, passed: 0, failed: 0, blocked: 0, skipped: 0 };

@@ -82,15 +82,19 @@ model User {
   email         String         @unique
   passwordHash  String         @map("password_hash")
   role          Role           @default(QA_ENGINEER)
+  isBlocked     Boolean        @default(false) @map("is_blocked")
   createdAt     DateTime       @default(now()) @map("created_at")
   updatedAt     DateTime       @updatedAt @map("updated_at")
 
   // Relations
-  projectMembers ProjectMember[]
-  createdRuns    TestRun[]         @relation("RunCreator")
-  authoredCases  TestCase[]        @relation("TestCaseAuthor")
-  caseVersions   TestCaseVersion[] @relation("VersionAuthor")
-  assignedPoints TestPoint[]       @relation("TestPointAssignee")
+  projectMembers   ProjectMember[]
+  createdRuns      TestRun[]         @relation("RunCreator")
+  authoredCases    TestCase[]        @relation("TestCaseAuthor")
+  caseVersions     TestCaseVersion[] @relation("VersionAuthor")
+  assignedPoints   TestPoint[]       @relation("TestPointAssignee")
+  apiTokens        ApiToken[]
+  groupMemberships UserGroupMember[]
+  auditLogs        AuditLog[]
 
   @@map("users")
 }
@@ -389,17 +393,62 @@ model TestResult {
 
 model ApiToken {
   id         String    @id @default(uuid())
-  projectId  String    @map("project_id")
+  projectId  String?   @map("project_id")
+  userId     String?   @map("user_id")
   name       String
   tokenHash  String    @map("token_hash")
   prefix     String    // e.g. "qad_live_a1b2..."
   lastUsedAt DateTime? @map("last_used_at")
   createdAt  DateTime  @default(now()) @map("created_at")
 
-  project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project    Project?  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user       User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([projectId])
+  @@index([userId])
   @@map("api_tokens")
+}
+
+model UserGroup {
+  id          String            @id @default(uuid())
+  name        String            @unique
+  description String?
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+
+  members     UserGroupMember[]
+
+  @@map("user_groups")
+}
+
+model UserGroupMember {
+  id        String    @id @default(uuid())
+  groupId   String    @map("group_id")
+  userId    String    @map("user_id")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  group     UserGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId])
+  @@map("user_group_members")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String?  @map("user_id")
+  userName   String?  @map("user_name")
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String?  @map("entity_id")
+  details    Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([entityType, action])
+  @@map("audit_logs")
 }
 
 model Webhook {

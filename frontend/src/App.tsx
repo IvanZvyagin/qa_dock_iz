@@ -11,6 +11,9 @@ import { TestPlansView } from './components/test-plans/TestPlansView';
 import { ConfigurationsView } from './components/configurations/ConfigurationsView';
 import { AnalyticsView } from './components/analytics/AnalyticsView';
 import { ProjectSettingsView } from './components/settings/ProjectSettingsView';
+import { AdminView } from './components/admin/AdminView';
+import { UserProfileModal } from './components/profile/UserProfileModal';
+import { HotkeysModal } from './components/ui/HotkeysModal';
 import { AutomationWebhookGuide } from './components/automation/AutomationWebhookGuide';
 import { CreateProjectModal } from './components/projects/CreateProjectModal';
 import { AuthModal } from './components/auth/AuthModal';
@@ -34,10 +37,60 @@ const MainDashboard: React.FC = () => {
     activeTab,
     selectedSuiteId,
     isEditorOpen,
+    closeEditor,
     isAuthModalOpen,
     openAuthModal,
     closeAuthModal,
+    isProfileModalOpen,
+    closeProfileModal,
+    isHotkeysModalOpen,
+    openHotkeysModal,
+    closeHotkeysModal,
   } = useAppStore();
+
+  // Global hotkeys: Esc to close modals/editor, ? to toggle hotkeys help
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (e.key === 'Escape') {
+        if (isHotkeysModalOpen) {
+          closeHotkeysModal();
+        } else if (isProfileModalOpen) {
+          closeProfileModal();
+        } else if (isEditorOpen) {
+          closeEditor();
+        }
+        return;
+      }
+
+      if (!isTyping && e.key === '?') {
+        e.preventDefault();
+        if (isHotkeysModalOpen) {
+          closeHotkeysModal();
+        } else {
+          openHotkeysModal();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    isHotkeysModalOpen,
+    isProfileModalOpen,
+    isEditorOpen,
+    closeHotkeysModal,
+    openHotkeysModal,
+    closeProfileModal,
+    closeEditor,
+  ]);
 
   const [isCreateProjectOpen, setIsCreateProjectOpen] = useState(false);
   const [isInitializing, setIsInitializing] = useState(true);
@@ -157,6 +210,7 @@ const MainDashboard: React.FC = () => {
         {activeTab === 'analytics' && <AnalyticsView />}
         {activeTab === 'automation' && <AutomationWebhookGuide />}
         {activeTab === 'settings' && <ProjectSettingsView />}
+        {activeTab === 'admin' && <AdminView />}
 
         {/* Test Case Editor Drawer/Modal */}
         {isEditorOpen && (
@@ -191,6 +245,9 @@ const MainDashboard: React.FC = () => {
           refetch();
         }}
       />
+
+      <UserProfileModal />
+      <HotkeysModal />
     </>
   );
 };

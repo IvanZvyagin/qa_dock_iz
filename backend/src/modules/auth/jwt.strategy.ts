@@ -22,11 +22,15 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   async validate(payload: JwtPayload) {
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
-      select: { id: true, name: true, email: true, role: true, createdAt: true },
+      select: { id: true, name: true, email: true, role: true, isBlocked: true, createdAt: true },
     });
 
     if (!user) {
       throw new UnauthorizedException('User not found or session invalid');
+    }
+
+    if (user.isBlocked) {
+      throw new UnauthorizedException('Аккаунт заблокирован администратором');
     }
 
     return user;
