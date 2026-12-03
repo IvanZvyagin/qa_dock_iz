@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { TagsService } from './tags.service';
 import { CreateTagDto } from './dto/create-tag.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -19,6 +19,15 @@ export class TagsController {
   @Get()
   async findAll(@Param('projectId') projectId: string) {
     return this.tagsService.findAll(projectId);
+  }
+
+  @Patch(':id')
+  async update(
+    @Param('projectId') projectId: string,
+    @Param('id') id: string,
+    @Body() body: { name?: string; color?: string },
+  ) {
+    return this.tagsService.update(projectId, id, body);
   }
 
   @Delete(':id')

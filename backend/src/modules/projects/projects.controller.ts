@@ -125,4 +125,60 @@ export class ProjectsController {
   ) {
     return this.projectsService.deleteWebhook(id, webhookId);
   }
+
+  // --- Custom Fields ---
+
+  @Get(':id/custom-fields')
+  async getCustomFields(@Param('id') id: string) {
+    return this.projectsService.getCustomFields(id);
+  }
+
+  @Post(':id/custom-fields')
+  async createCustomField(
+    @Param('id') id: string,
+    @Body() body: { name: string; fieldType?: 'TEXT' | 'NUMBER' | 'SELECT' | 'CHECKBOX'; options?: string[]; isRequired?: boolean },
+  ) {
+    return this.projectsService.createCustomField(id, body);
+  }
+
+  @Patch(':id/custom-fields/:fieldId')
+  async updateCustomField(
+    @Param('id') id: string,
+    @Param('fieldId') fieldId: string,
+    @Body() body: { name?: string; fieldType?: 'TEXT' | 'NUMBER' | 'SELECT' | 'CHECKBOX'; options?: string[]; isRequired?: boolean },
+  ) {
+    return this.projectsService.updateCustomField(id, fieldId, body);
+  }
+
+  @Delete(':id/custom-fields/:fieldId')
+  async deleteCustomField(
+    @Param('id') id: string,
+    @Param('fieldId') fieldId: string,
+  ) {
+    return this.projectsService.deleteCustomField(id, fieldId);
+  }
+
+  // --- Saved Filters ---
+
+  @Get(':id/saved-filters')
+  async getSavedFilters(@Param('id') id: string, @CurrentUser('id') userId: string) {
+    return this.projectsService.getSavedFilters(id, userId);
+  }
+
+  @Post(':id/saved-filters')
+  async createSavedFilter(
+    @Param('id') id: string,
+    @CurrentUser('id') userId: string,
+    @Body() body: { name: string; criteria: Record<string, any>; isShared?: boolean },
+  ) {
+    return this.projectsService.createSavedFilter(id, userId, body);
+  }
+
+  @Delete(':id/saved-filters/:filterId')
+  async deleteSavedFilter(
+    @Param('id') id: string,
+    @Param('filterId') filterId: string,
+  ) {
+    return this.projectsService.deleteSavedFilter(id, filterId);
+  }
 }

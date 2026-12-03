@@ -32,6 +32,14 @@ export class FilterTestCaseDto {
   isShared?: string;
 
   @IsOptional()
+  @IsBooleanString()
+  isFavorite?: string;
+
+  @IsOptional()
+  @IsBooleanString()
+  trashed?: string;
+
+  @IsOptional()
   @IsString()
   suiteId?: string;
 

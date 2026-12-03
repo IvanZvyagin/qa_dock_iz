@@ -72,6 +72,13 @@ enum TestPointStatus {
   SKIPPED
 }
 
+enum CustomFieldType {
+  TEXT
+  NUMBER
+  SELECT
+  CHECKBOX
+}
+
 // ------------------------------------------------------
 // Core Entities
 // ------------------------------------------------------
@@ -95,6 +102,8 @@ model User {
   apiTokens        ApiToken[]
   groupMemberships UserGroupMember[]
   auditLogs        AuditLog[]
+  comments         Comment[]
+  savedFilters     SavedFilter[]
 
   @@map("users")
 }
@@ -104,6 +113,8 @@ model Project {
   name        String
   key         String         @unique // Short key like "PRJ", "QAD" for test case prefixes (e.g. QAD-101)
   description String?
+  isFavorite  Boolean        @default(false) @map("is_favorite")
+  isArchived  Boolean        @default(false) @map("is_archived")
   createdAt   DateTime       @default(now()) @map("created_at")
   updatedAt   DateTime       @updatedAt @map("updated_at")
 
@@ -117,6 +128,8 @@ model Project {
   configurations Configuration[]
   apiTokens      ApiToken[]
   webhooks       Webhook[]
+  customFields   CustomField[]
+  savedFilters   SavedFilter[]
 
   @@map("projects")
 }
@@ -172,8 +185,11 @@ model TestCase {
   duration       String?
   links          Json?
   parameters     Json?
+  customFields   Json?          @map("custom_fields")
   isAutomated    Boolean        @default(false) @map("is_automated")
   isShared       Boolean        @default(false) @map("is_shared") // Флаг: общий тест-кейс (reusable shared steps)
+  isFavorite     Boolean        @default(false) @map("is_favorite")
+  deletedAt      DateTime?      @map("deleted_at")
   createdAt      DateTime       @default(now()) @map("created_at")
   updatedAt      DateTime       @updatedAt @map("updated_at")
 
@@ -189,11 +205,13 @@ model TestCase {
   versions       TestCaseVersion[]
   attachments    Attachment[]
   testPoints     TestPoint[]
+  comments       Comment[]
 
   @@index([projectId, suiteId])
   @@index([projectId, automationId])
   @@index([projectId, status])
   @@index([projectId, isShared])
+  @@index([projectId, deletedAt])
   @@map("test_cases")
 }
 
@@ -449,6 +467,57 @@ model AuditLog {
   @@index([createdAt])
   @@index([entityType, action])
   @@map("audit_logs")
+}
+
+model Comment {
+  id         String   @id @default(uuid())
+  testCaseId String   @map("test_case_id")
+  authorId   String?  @map("author_id")
+  content    String
+  mentions   String[] @default([])
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  testCase   TestCase @relation(fields: [testCaseId], references: [id], onDelete: Cascade)
+  author     User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([testCaseId, createdAt])
+  @@map("comments")
+}
+
+model CustomField {
+  id         String          @id @default(uuid())
+  projectId  String          @map("project_id")
+  name       String
+  fieldType  CustomFieldType @default(TEXT) @map("field_type")
+  options    Json?
+  isRequired Boolean         @default(false) @map("is_required")
+  order      Int             @default(0)
+  createdAt  DateTime        @default(now()) @map("created_at")
+  updatedAt  DateTime        @updatedAt @map("updated_at")
+
+  project    Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, name])
+  @@index([projectId])
+  @@map("custom_fields")
+}
+
+model SavedFilter {
+  id        String   @id @default(uuid())
+  projectId String   @map("project_id")
+  authorId  String?  @map("author_id")
+  name      String
+  criteria  Json
+  isShared  Boolean  @default(true) @map("is_shared")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  author    User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([projectId])
+  @@map("saved_filters")
 }
 
 model Webhook {

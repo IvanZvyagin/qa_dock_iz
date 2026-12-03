@@ -10,6 +10,9 @@ import {
   Copy,
   Check,
   UserPlus,
+  Tag as TagIcon,
+  Sliders,
+  Archive,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { api } from '../../lib/api';
@@ -41,7 +44,20 @@ export const ProjectSettingsView: React.FC = () => {
       (m: any) => m.userId === user?.id && m.role === 'ADMIN',
     );
 
-  const [tab, setTab] = useState<'general' | 'members' | 'tokens' | 'webhooks'>('general');
+  const [tab, setTab] = useState<'general' | 'members' | 'tags' | 'custom-fields' | 'tokens' | 'webhooks'>('general');
+
+  // Tags state
+  const [newTagName, setNewTagName] = useState('');
+  const [newTagColor, setNewTagColor] = useState('#3B82F6');
+  const [editingTagId, setEditingTagId] = useState<string | null>(null);
+  const [editingTagName, setEditingTagName] = useState('');
+  const [editingTagColor, setEditingTagColor] = useState('#3B82F6');
+
+  // Custom Fields state
+  const [cfName, setCfName] = useState('');
+  const [cfType, setCfType] = useState<'TEXT' | 'NUMBER' | 'SELECT' | 'CHECKBOX'>('TEXT');
+  const [cfOptions, setCfOptions] = useState('');
+  const [cfRequired, setCfRequired] = useState(false);
 
   // General
   const [name, setName] = useState(currentProject?.name || '');
@@ -94,6 +110,103 @@ export const ProjectSettingsView: React.FC = () => {
       return res.data;
     },
     enabled: !!currentProject?.id && tab === 'webhooks',
+  });
+
+  const { data: projectTags = [] } = useQuery<any[]>({
+    queryKey: ['tags', currentProject?.id],
+    queryFn: async () => {
+      if (!currentProject?.id) return [];
+      return (await api.get(`/projects/${currentProject.id}/tags`)).data;
+    },
+    enabled: !!currentProject?.id && tab === 'tags',
+  });
+
+  const { data: customFields = [] } = useQuery<any[]>({
+    queryKey: ['custom-fields', currentProject?.id],
+    queryFn: async () => {
+      if (!currentProject?.id) return [];
+      return (await api.get(`/projects/${currentProject.id}/custom-fields`)).data;
+    },
+    enabled: !!currentProject?.id && tab === 'custom-fields',
+  });
+
+  const createTagMutation = useMutation({
+    mutationFn: async () =>
+      api.post(`/projects/${currentProject?.id}/tags`, { name: newTagName.trim(), color: newTagColor }),
+    onSuccess: () => {
+      setNewTagName('');
+      queryClient.invalidateQueries({ queryKey: ['tags', currentProject?.id] });
+      toast.success('Тег создан');
+    },
+    onError: (err: any) => toast.error('Ошибка', err.response?.data?.message || err.message),
+  });
+
+  const updateTagMutation = useMutation({
+    mutationFn: async ({ id, name, color }: { id: string; name: string; color: string }) =>
+      api.patch(`/projects/${currentProject?.id}/tags/${id}`, { name, color }),
+    onSuccess: () => {
+      setEditingTagId(null);
+      queryClient.invalidateQueries({ queryKey: ['tags', currentProject?.id] });
+      queryClient.invalidateQueries({ queryKey: ['test-cases', currentProject?.id] });
+      toast.success('Тег обновлён');
+    },
+    onError: (err: any) => toast.error('Ошибка', err.response?.data?.message || err.message),
+  });
+
+  const deleteTagMutation = useMutation({
+    mutationFn: async (id: string) => api.delete(`/projects/${currentProject?.id}/tags/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['tags', currentProject?.id] });
+      toast.success('Тег удалён');
+    },
+  });
+
+  const createCustomFieldMutation = useMutation({
+    mutationFn: async () =>
+      api.post(`/projects/${currentProject?.id}/custom-fields`, {
+        name: cfName.trim(),
+        fieldType: cfType,
+        options:
+          cfType === 'SELECT'
+            ? cfOptions
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean)
+            : undefined,
+        isRequired: cfRequired,
+      }),
+    onSuccess: () => {
+      setCfName('');
+      setCfOptions('');
+      setCfRequired(false);
+      queryClient.invalidateQueries({ queryKey: ['custom-fields', currentProject?.id] });
+      toast.success('Кастомное поле создано');
+    },
+    onError: (err: any) => toast.error('Ошибка', err.response?.data?.message || err.message),
+  });
+
+  const deleteCustomFieldMutation = useMutation({
+    mutationFn: async (fieldId: string) =>
+      api.delete(`/projects/${currentProject?.id}/custom-fields/${fieldId}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['custom-fields', currentProject?.id] });
+      toast.success('Поле удалено');
+    },
+  });
+
+  const toggleArchiveMutation = useMutation({
+    mutationFn: async () => {
+      if (!currentProject?.id) return;
+      const res = await api.patch(`/projects/${currentProject.id}`, {
+        isArchived: !currentProject.isArchived,
+      });
+      return res.data;
+    },
+    onSuccess: (updated) => {
+      if (updated) setCurrentProject({ ...currentProject!, ...updated });
+      queryClient.invalidateQueries({ queryKey: ['projects'] });
+      toast.success(updated?.isArchived ? 'Проект архивирован' : 'Проект разархивирован');
+    },
   });
 
   const updateProjectMutation = useMutation({
@@ -237,6 +350,8 @@ export const ProjectSettingsView: React.FC = () => {
           {[
             { id: 'general' as const, label: 'Основные', icon: Settings },
             { id: 'members' as const, label: 'Команда и роли', icon: Users },
+            { id: 'tags' as const, label: 'Теги', icon: TagIcon },
+            { id: 'custom-fields' as const, label: 'Кастомные поля', icon: Sliders },
             { id: 'tokens' as const, label: 'API-токены', icon: Key },
             { id: 'webhooks' as const, label: 'Вебхуки', icon: Webhook },
           ].map((t) => {
@@ -295,13 +410,23 @@ export const ProjectSettingsView: React.FC = () => {
                 className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#0b0e14] border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
               />
             </div>
-            <button
-              onClick={() => updateProjectMutation.mutate()}
-              disabled={updateProjectMutation.isPending}
-              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium"
-            >
-              Сохранить изменения
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => updateProjectMutation.mutate()}
+                disabled={updateProjectMutation.isPending}
+                className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium"
+              >
+                Сохранить изменения
+              </button>
+              <button
+                onClick={() => toggleArchiveMutation.mutate()}
+                disabled={toggleArchiveMutation.isPending}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <Archive className="w-3.5 h-3.5" />
+                {currentProject?.isArchived ? 'Разархивировать проект' : 'Архивировать проект'}
+              </button>
+            </div>
 
             {isAdmin && (
               <div className="pt-5 mt-5 border-t border-rose-500/20">
@@ -534,6 +659,198 @@ export const ProjectSettingsView: React.FC = () => {
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {tab === 'tags' && (
+          <div className="max-w-2xl space-y-4">
+            <div className="bg-white dark:bg-[#111318] p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-wrap gap-2 items-end">
+              <div className="flex-1 min-w-[180px]">
+                <label className="block text-[11px] text-slate-400 mb-1">Название тега</label>
+                <input
+                  value={newTagName}
+                  onChange={(e) => setNewTagName(e.target.value)}
+                  placeholder="Например, regression"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#0b0e14] border border-slate-200 dark:border-slate-800 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Цвет</label>
+                <input
+                  type="color"
+                  value={newTagColor}
+                  onChange={(e) => setNewTagColor(e.target.value)}
+                  className="h-8 w-12 rounded border border-slate-300 dark:border-slate-700 bg-transparent cursor-pointer"
+                />
+              </div>
+              <button
+                onClick={() => createTagMutation.mutate()}
+                disabled={!newTagName.trim() || createTagMutation.isPending}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-medium"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Добавить тег
+              </button>
+            </div>
+
+            <div className="bg-white dark:bg-[#111318] rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-200 dark:divide-slate-800">
+              {projectTags.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500">Тегов пока нет</div>
+              ) : (
+                projectTags.map((t: any) => (
+                  <div key={t.id} className="flex items-center justify-between px-4 py-2.5 text-xs gap-3">
+                    {editingTagId === t.id ? (
+                      <div className="flex items-center gap-2 flex-1">
+                        <input
+                          type="color"
+                          value={editingTagColor}
+                          onChange={(e) => setEditingTagColor(e.target.value)}
+                          className="h-7 w-10 rounded border border-slate-700 bg-transparent"
+                        />
+                        <input
+                          value={editingTagName}
+                          onChange={(e) => setEditingTagName(e.target.value)}
+                          className="flex-1 px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                        />
+                        <button
+                          onClick={() =>
+                            updateTagMutation.mutate({ id: t.id, name: editingTagName, color: editingTagColor })
+                          }
+                          className="px-2.5 py-1 rounded bg-indigo-600 text-white text-xs"
+                        >
+                          Сохранить
+                        </button>
+                        <button
+                          onClick={() => setEditingTagId(null)}
+                          className="px-2 py-1 text-slate-400 hover:text-slate-200"
+                        >
+                          Отмена
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className="w-3 h-3 rounded-full shrink-0"
+                            style={{ backgroundColor: t.color || '#3B82F6' }}
+                          />
+                          <span className="font-medium text-slate-800 dark:text-slate-200">{t.name}</span>
+                          <span className="text-[11px] text-slate-400">
+                            ({t._count?.testCases ?? 0} кейсов)
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => {
+                              setEditingTagId(t.id);
+                              setEditingTagName(t.name);
+                              setEditingTagColor(t.color || '#3B82F6');
+                            }}
+                            className="text-xs text-indigo-500 hover:underline"
+                          >
+                            Изменить
+                          </button>
+                          <button
+                            onClick={() => deleteTagMutation.mutate(t.id)}
+                            className="p-1 text-slate-400 hover:text-rose-500"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {tab === 'custom-fields' && (
+          <div className="max-w-2xl space-y-4">
+            <div className="bg-white dark:bg-[#111318] p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Название поля</label>
+                  <input
+                    value={cfName}
+                    onChange={(e) => setCfName(e.target.value)}
+                    placeholder="Например, Компонент"
+                    className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#0b0e14] border border-slate-200 dark:border-slate-800 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Тип</label>
+                  <select
+                    value={cfType}
+                    onChange={(e) => setCfType(e.target.value as any)}
+                    className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#0b0e14] border border-slate-200 dark:border-slate-800 text-xs"
+                  >
+                    <option value="TEXT">Строка (TEXT)</option>
+                    <option value="NUMBER">Число (NUMBER)</option>
+                    <option value="SELECT">Список (SELECT)</option>
+                    <option value="CHECKBOX">Чекбокс (CHECKBOX)</option>
+                  </select>
+                </div>
+                <div className="flex items-end">
+                  <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 pb-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={cfRequired}
+                      onChange={(e) => setCfRequired(e.target.checked)}
+                    />
+                    Обязательное
+                  </label>
+                </div>
+              </div>
+              {cfType === 'SELECT' && (
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    Варианты списка (через запятую)
+                  </label>
+                  <input
+                    value={cfOptions}
+                    onChange={(e) => setCfOptions(e.target.value)}
+                    placeholder="Auth, Billing, Profile"
+                    className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#0b0e14] border border-slate-200 dark:border-slate-800 text-xs"
+                  />
+                </div>
+              )}
+              <button
+                onClick={() => createCustomFieldMutation.mutate()}
+                disabled={!cfName.trim() || createCustomFieldMutation.isPending}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-medium"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Добавить поле
+              </button>
+            </div>
+
+            <div className="bg-white dark:bg-[#111318] rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-200 dark:divide-slate-800">
+              {customFields.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500">Кастомных полей пока нет</div>
+              ) : (
+                customFields.map((cf: any) => (
+                  <div key={cf.id} className="flex items-center justify-between px-4 py-2.5 text-xs">
+                    <div>
+                      <span className="font-medium text-slate-800 dark:text-slate-200">{cf.name}</span>
+                      <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-500">
+                        {cf.fieldType}
+                      </span>
+                      {cf.isRequired && (
+                        <span className="ml-1.5 text-[10px] text-rose-500">*обязательное</span>
+                      )}
+                    </div>
+                    <button
+                      onClick={() => deleteCustomFieldMutation.mutate(cf.id)}
+                      className="p-1 text-slate-400 hover:text-rose-500"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 ))
               )}

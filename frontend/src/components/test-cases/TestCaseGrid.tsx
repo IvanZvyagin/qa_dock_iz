@@ -19,6 +19,9 @@ import {
   X,
   ListChecks,
   Upload,
+  Star,
+  RotateCcw,
+  Bookmark,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { api } from '../../lib/api';
@@ -58,7 +61,7 @@ const COLUMN_LABELS: Record<ColumnKey, string> = {
 };
 
 export const TestCaseGrid: React.FC = () => {
-  const { currentProject, openEditor, selectedSuiteId, setSelectedSuiteId } = useAppStore();
+  const { currentProject, openEditor, selectedSuiteId, setSelectedSuiteId, caseViewMode } = useAppStore();
   const queryClient = useQueryClient();
   const toast = useToast();
 
@@ -92,6 +95,8 @@ export const TestCaseGrid: React.FC = () => {
 
   // Test IT Toolbar state
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = useState(false);
+  const [isSavedFiltersOpen, setIsSavedFiltersOpen] = useState(false);
+  const [newFilterName, setNewFilterName] = useState('');
   const [isImportExportOpen, setIsImportExportOpen] = useState(false);
   const [isColumnsOpen, setIsColumnsOpen] = useState(false);
   const [visibleColumns, setVisibleColumns] = useState<Record<ColumnKey, boolean>>(DEFAULT_COLUMNS);
@@ -126,12 +131,24 @@ export const TestCaseGrid: React.FC = () => {
   });
   const availableSuites = suitesData?.suites || [];
 
+  // Fetch Saved Filters
+  const { data: savedFilters = [] } = useQuery<any[]>({
+    queryKey: ['saved-filters', currentProject?.id],
+    queryFn: async () => {
+      if (!currentProject?.id) return [];
+      const res = await api.get(`/projects/${currentProject.id}/saved-filters`);
+      return res.data;
+    },
+    enabled: !!currentProject?.id,
+  });
+
   // Fetch Test Cases
   const { data, isLoading } = useQuery({
     queryKey: [
       'test-cases',
       currentProject?.id,
       selectedSuiteId,
+      caseViewMode,
       search,
       priorityFilter,
       statusFilter,
@@ -147,7 +164,9 @@ export const TestCaseGrid: React.FC = () => {
     queryFn: async () => {
       if (!currentProject?.id) return { items: [], pagination: { total: 0, totalPages: 1 } };
       const params = new URLSearchParams();
-      if (selectedSuiteId) params.append('suiteId', selectedSuiteId);
+      if (caseViewMode === 'favorites') params.append('isFavorite', 'true');
+      if (caseViewMode === 'trash') params.append('trashed', 'true');
+      if (caseViewMode === 'all' && selectedSuiteId) params.append('suiteId', selectedSuiteId);
       if (search) params.append('search', search);
       if (priorityFilter) params.append('priority', priorityFilter);
       if (statusFilter) params.append('status', statusFilter);
@@ -200,6 +219,85 @@ export const TestCaseGrid: React.FC = () => {
     },
     onError: (err: any) => {
       toast.error('Ошибка удаления', err.response?.data?.message || 'Не удалось удалить тест-кейс');
+    },
+  });
+
+  const restoreMutation = useMutation({
+    mutationFn: async (id: string) => {
+      if (!currentProject?.id) return;
+      await api.post(`/projects/${currentProject.id}/test-cases/${id}/restore`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['test-cases', currentProject?.id] });
+      queryClient.invalidateQueries({ queryKey: ['test-suites', currentProject?.id] });
+      toast.success('Тест-кейс восстановлен');
+    },
+  });
+
+  const permanentDeleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      if (!currentProject?.id) return;
+      await api.delete(`/projects/${currentProject.id}/test-cases/${id}/permanent`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['test-cases', currentProject?.id] });
+      toast.success('Тест-кейс удалён навсегда');
+    },
+  });
+
+  const emptyTrashMutation = useMutation({
+    mutationFn: async () => {
+      if (!currentProject?.id) return;
+      await api.post(`/projects/${currentProject.id}/test-cases/trash/empty`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['test-cases', currentProject?.id] });
+      toast.success('Корзина очищена');
+    },
+  });
+
+  const toggleFavoriteMutation = useMutation({
+    mutationFn: async ({ id, isFavorite }: { id: string; isFavorite: boolean }) => {
+      if (!currentProject?.id) return;
+      await api.patch(`/projects/${currentProject.id}/test-cases/${id}/favorite`, { isFavorite });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['test-cases', currentProject?.id] });
+    },
+  });
+
+  const saveFilterMutation = useMutation({
+    mutationFn: async () => {
+      if (!currentProject?.id || !newFilterName.trim()) return;
+      await api.post(`/projects/${currentProject.id}/saved-filters`, {
+        name: newFilterName.trim(),
+        isShared: true,
+        criteria: {
+          search,
+          priorityFilter,
+          statusFilter,
+          workItemTypeFilter,
+          automationFilter,
+          sharedFilter,
+          tagFilter,
+          withoutLinksFilter,
+        },
+      });
+    },
+    onSuccess: () => {
+      setNewFilterName('');
+      queryClient.invalidateQueries({ queryKey: ['saved-filters', currentProject?.id] });
+      toast.success('Фильтр сохранён для команды');
+    },
+  });
+
+  const deleteSavedFilterMutation = useMutation({
+    mutationFn: async (filterId: string) => {
+      if (!currentProject?.id) return;
+      await api.delete(`/projects/${currentProject.id}/saved-filters/${filterId}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['saved-filters', currentProject?.id] });
     },
   });
 
@@ -393,6 +491,95 @@ export const TestCaseGrid: React.FC = () => {
                 <option value="priority">Приоритет</option>
                 <option value="status">Статус</option>
               </select>
+            </div>
+
+            {caseViewMode === 'trash' && items.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (confirm('Очистить корзину? Все тест-кейсы в корзине будут удалены навсегда.')) {
+                    emptyTrashMutation.mutate();
+                  }
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-medium hover:bg-rose-100 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Очистить корзину</span>
+              </button>
+            )}
+
+            {/* Saved Filters Popover */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setIsSavedFiltersOpen((v) => !v)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded border bg-slate-50 dark:bg-[#1b1e24] border-slate-200 dark:border-slate-700/80 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#232730] transition-colors cursor-pointer"
+                title="Сохранённые фильтры команды"
+              >
+                <Bookmark className="w-3.5 h-3.5 text-indigo-500" />
+                <span className="hidden md:inline">Пресеты ({savedFilters.length})</span>
+              </button>
+
+              {isSavedFiltersOpen && (
+                <div className="absolute right-0 top-full mt-1.5 w-72 bg-white dark:bg-[#1b1e24] border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl z-40 p-3 space-y-2.5">
+                  <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                    Сохранённые фильтры проекта
+                  </div>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={newFilterName}
+                      onChange={(e) => setNewFilterName(e.target.value)}
+                      placeholder="Название текущего фильтра..."
+                      className="flex-1 px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => saveFilterMutation.mutate()}
+                      disabled={!newFilterName.trim() || saveFilterMutation.isPending}
+                      className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-medium"
+                    >
+                      Сохр.
+                    </button>
+                  </div>
+                  <div className="max-h-44 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                    {savedFilters.length === 0 ? (
+                      <div className="py-2 text-[11px] text-slate-400 text-center">Нет сохранённых фильтров</div>
+                    ) : (
+                      savedFilters.map((sf: any) => (
+                        <div key={sf.id} className="flex items-center justify-between py-1.5 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const c = sf.criteria || {};
+                              setSearch(c.search || '');
+                              setPriorityFilter(c.priorityFilter || '');
+                              setStatusFilter(c.statusFilter || '');
+                              setWorkItemTypeFilter(c.workItemTypeFilter || '');
+                              setAutomationFilter(c.automationFilter || '');
+                              setSharedFilter(c.sharedFilter || '');
+                              setTagFilter(c.tagFilter || '');
+                              setWithoutLinksFilter(Boolean(c.withoutLinksFilter));
+                              setPage(1);
+                              setIsSavedFiltersOpen(false);
+                            }}
+                            className="text-left text-xs text-slate-700 dark:text-slate-200 hover:text-indigo-500 truncate flex-1"
+                          >
+                            {sf.name}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteSavedFilterMutation.mutate(sf.id)}
+                            className="text-slate-400 hover:text-rose-500 p-0.5"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             <button
@@ -643,6 +830,11 @@ export const TestCaseGrid: React.FC = () => {
                       return (
                         <tr
                           key={tc.id}
+                          draggable={caseViewMode !== 'trash'}
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData('text/test-case-id', tc.id);
+                            e.dataTransfer.effectAllowed = 'move';
+                          }}
                           className={cn(
                             'hover:bg-slate-50 dark:hover:bg-[#1b1e24]/80 transition-colors group cursor-pointer',
                             isSelected && 'bg-blue-50/60 dark:bg-blue-950/20',
@@ -732,8 +924,25 @@ export const TestCaseGrid: React.FC = () => {
 
                           {visibleColumns.title && (
                             <td className="px-3 py-2">
-                              <div className="font-medium text-slate-900 dark:text-slate-200 group-hover:text-blue-500 transition-colors">
-                                {tc.title}
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleFavoriteMutation.mutate({ id: tc.id, isFavorite: !tc.isFavorite });
+                                  }}
+                                  title={tc.isFavorite ? 'Убрать из избранного' : 'В избранное'}
+                                  className="text-slate-300 dark:text-slate-600 hover:text-amber-400 shrink-0"
+                                >
+                                  <Star
+                                    className={`w-3.5 h-3.5 ${
+                                      tc.isFavorite ? 'fill-amber-400 text-amber-400' : ''
+                                    }`}
+                                  />
+                                </button>
+                                <div className="font-medium text-slate-900 dark:text-slate-200 group-hover:text-blue-500 transition-colors">
+                                  {tc.title}
+                                </div>
                               </div>
                             </td>
                           )}
@@ -790,24 +999,49 @@ export const TestCaseGrid: React.FC = () => {
 
                           <td className="px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
                             <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                              <button
-                                onClick={() => openEditor(tc.id)}
-                                title="Редактировать"
-                                className="p-1 rounded text-slate-400 hover:text-blue-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                              >
-                                <FileEdit className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                onClick={() => {
-                                  if (confirm(`Удалить тест-кейс «${tc.title}»?`)) {
-                                    deleteMutation.mutate(tc.id);
-                                  }
-                                }}
-                                title="Удалить"
-                                className="p-1 rounded text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {caseViewMode === 'trash' ? (
+                                <>
+                                  <button
+                                    onClick={() => restoreMutation.mutate(tc.id)}
+                                    title="Восстановить"
+                                    className="p-1 rounded text-emerald-500 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 cursor-pointer"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    onClick={() => {
+                                      if (confirm(`Удалить тест-кейс «${tc.title}» навсегда?`)) {
+                                        permanentDeleteMutation.mutate(tc.id);
+                                      }
+                                    }}
+                                    title="Удалить навсегда"
+                                    className="p-1 rounded text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <button
+                                    onClick={() => openEditor(tc.id)}
+                                    title="Редактировать"
+                                    className="p-1 rounded text-slate-400 hover:text-blue-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                  >
+                                    <FileEdit className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    onClick={() => {
+                                      if (confirm(`Переместить тест-кейс «${tc.title}» в корзину?`)) {
+                                        deleteMutation.mutate(tc.id);
+                                      }
+                                    }}
+                                    title="В корзину"
+                                    className="p-1 rounded text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
                             </div>
                           </td>
                         </tr>

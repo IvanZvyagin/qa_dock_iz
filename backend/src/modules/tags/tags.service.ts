@@ -41,6 +41,31 @@ export class TagsService {
     });
   }
 
+  async update(projectId: string, id: string, dto: { name?: string; color?: string }) {
+    const tag = await this.prisma.tag.findFirst({
+      where: { id, projectId },
+    });
+    if (!tag) {
+      throw new NotFoundException(`Tag ${id} not found`);
+    }
+    const nextName = dto.name?.trim();
+    if (nextName && nextName !== tag.name) {
+      const dup = await this.prisma.tag.findUnique({
+        where: { projectId_name: { projectId, name: nextName } },
+      });
+      if (dup) {
+        throw new ConflictException(`Tag "${nextName}" already exists in this project`);
+      }
+    }
+    return this.prisma.tag.update({
+      where: { id },
+      data: {
+        ...(nextName ? { name: nextName } : {}),
+        ...(dto.color ? { color: dto.color } : {}),
+      },
+    });
+  }
+
   async remove(projectId: string, id: string) {
     const tag = await this.prisma.tag.findFirst({
       where: { id, projectId },

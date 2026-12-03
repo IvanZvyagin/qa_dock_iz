@@ -13,11 +13,13 @@ import {
   ChevronRight,
   MoreVertical,
   X,
+  Star,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { TreeSkeleton } from '../ui/Skeleton';
 import { useToast } from '../ui/Toast';
+import { useAppStore } from '../../store/useAppStore';
 
 export interface TestSuiteItem {
   id: string;
@@ -46,8 +48,10 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
 }) => {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const { caseViewMode, setCaseViewMode } = useAppStore();
 
   const [search, setSearch] = useState('');
+  const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
   const [editingSuiteId, setEditingSuiteId] = useState<string | null>(null);
@@ -73,6 +77,17 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
 
   const suites = data?.suites || [];
   const counts = data?.counts || { total: 0, unassigned: 0 };
+
+  const moveCaseToSuite = async (caseId: string, targetSuiteId: string | null) => {
+    try {
+      await api.patch(`/projects/${projectId}/test-cases/${caseId}`, { suiteId: targetSuiteId });
+      queryClient.invalidateQueries({ queryKey: ['test-cases', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['test-suites', projectId] });
+      toast.success('Тест-кейс перемещён');
+    } catch (err: any) {
+      toast.error('Ошибка перемещения', err.response?.data?.message || err.message);
+    }
+  };
 
   // Create Suite Mutation
   const createMutation = useMutation({
@@ -261,10 +276,13 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
           <>
             {/* "All Test Cases" root node */}
             <button
-              onClick={() => onSelectSuite(null, 'Все тест-кейсы')}
+              onClick={() => {
+                setCaseViewMode('all');
+                onSelectSuite(null, 'Все тест-кейсы');
+              }}
               className={cn(
                 'w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left transition-colors group',
-                selectedSuiteId === null
+                caseViewMode === 'all' && selectedSuiteId === null
                   ? 'bg-indigo-50 text-indigo-700 font-semibold dark:bg-indigo-950/40 dark:text-indigo-300'
                   : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50',
               )}
@@ -278,12 +296,28 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
               </span>
             </button>
 
-            {/* "Unassigned" node */}
+            {/* "Unassigned" node (drop target -> suiteId: null) */}
             <button
-              onClick={() => onSelectSuite('root', 'Без папки')}
+              onClick={() => {
+                setCaseViewMode('all');
+                onSelectSuite('root', 'Без папки');
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOverTarget('root');
+              }}
+              onDragLeave={() => setDragOverTarget(null)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOverTarget(null);
+                const caseId = e.dataTransfer.getData('text/test-case-id');
+                if (caseId) moveCaseToSuite(caseId, null);
+              }}
               className={cn(
                 'w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left transition-colors group',
-                selectedSuiteId === 'root'
+                dragOverTarget === 'root'
+                  ? 'ring-2 ring-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/50'
+                  : caseViewMode === 'all' && selectedSuiteId === 'root'
                   ? 'bg-indigo-50 text-indigo-700 font-semibold dark:bg-indigo-950/40 dark:text-indigo-300'
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50',
               )}
@@ -295,6 +329,38 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
               <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
                 {counts.unassigned}
               </span>
+            </button>
+
+            {/* Favorites */}
+            <button
+              onClick={() => setCaseViewMode('favorites')}
+              className={cn(
+                'w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left transition-colors group',
+                caseViewMode === 'favorites'
+                  ? 'bg-amber-50 text-amber-700 font-semibold dark:bg-amber-950/30 dark:text-amber-300'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50',
+              )}
+            >
+              <div className="flex items-center gap-2 truncate">
+                <Star className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="truncate">Избранное</span>
+              </div>
+            </button>
+
+            {/* Trash */}
+            <button
+              onClick={() => setCaseViewMode('trash')}
+              className={cn(
+                'w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left transition-colors group',
+                caseViewMode === 'trash'
+                  ? 'bg-rose-50 text-rose-700 font-semibold dark:bg-rose-950/30 dark:text-rose-300'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50',
+              )}
+            >
+              <div className="flex items-center gap-2 truncate">
+                <Trash2 className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                <span className="truncate">Корзина</span>
+              </div>
             </button>
 
             <div className="pt-1.5 pb-0.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
@@ -318,11 +384,27 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
                   return (
                     <div key={suite.id} className="space-y-0.5">
                       <div
-                        onClick={() => onSelectSuite(suite.id, fullPath)}
+                        onClick={() => {
+                          setCaseViewMode('all');
+                          onSelectSuite(suite.id, fullPath);
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          setDragOverTarget(suite.id);
+                        }}
+                        onDragLeave={() => setDragOverTarget(null)}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          setDragOverTarget(null);
+                          const caseId = e.dataTransfer.getData('text/test-case-id');
+                          if (caseId) moveCaseToSuite(caseId, suite.id);
+                        }}
                         style={{ paddingLeft: `${8 + depth * 14}px` }}
                         className={cn(
                           'flex items-center justify-between pr-2 py-1.5 rounded-lg cursor-pointer transition-colors group relative',
-                          isSelected
+                          dragOverTarget === suite.id
+                            ? 'ring-2 ring-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/50'
+                            : caseViewMode === 'all' && isSelected
                             ? 'bg-indigo-50 text-indigo-700 font-semibold dark:bg-indigo-950/40 dark:text-indigo-300'
                             : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50',
                         )}

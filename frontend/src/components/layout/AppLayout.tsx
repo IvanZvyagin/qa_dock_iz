@@ -15,7 +15,11 @@ import {
   Settings,
   ShieldAlert,
   Keyboard,
+  Star,
+  Archive,
 } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { api } from '../../lib/api';
 import { useAppStore, Project } from '../../store/useAppStore';
 import { ThemeToggle } from './ThemeToggle';
 
@@ -45,6 +49,26 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
   } = useAppStore();
 
   const [isProjectDropdownOpen, setIsProjectDropdownOpen] = useState(false);
+  const [showArchivedProjects, setShowArchivedProjects] = useState(false);
+  const queryClient = useQueryClient();
+
+  const toggleFavoriteProject = async (e: React.MouseEvent, prj: Project) => {
+    e.stopPropagation();
+    try {
+      await api.patch(`/projects/${prj.id}`, { isFavorite: !prj.isFavorite });
+      queryClient.invalidateQueries({ queryKey: ['projects'] });
+      if (currentProject?.id === prj.id) {
+        setCurrentProject({ ...prj, isFavorite: !prj.isFavorite });
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const visibleProjects = React.useMemo(() => {
+    const list = (projects || []).filter((p) => showArchivedProjects || !p.isArchived);
+    return [...list].sort((a, b) => Number(Boolean(b.isFavorite)) - Number(Boolean(a.isFavorite)));
+  }, [projects, showArchivedProjects]);
 
   // Auto-select first project if none selected
   React.useEffect(() => {
@@ -168,28 +192,55 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
 
               {isProjectDropdownOpen && (
                 <div className="absolute top-full left-0 w-full mt-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl z-50 overflow-hidden py-1">
-                  <div className="max-h-48 overflow-y-auto">
-                    {projects?.map((prj) => (
-                      <button
+                  <div className="max-h-52 overflow-y-auto">
+                    {visibleProjects.map((prj) => (
+                      <div
                         key={prj.id}
                         onClick={() => {
                           setCurrentProject(prj);
                           setIsProjectDropdownOpen(false);
                         }}
-                        className={`w-full flex items-center justify-between px-3 py-2 text-left text-xs transition-colors ${
+                        className={`w-full flex items-center justify-between px-3 py-2 text-left text-xs cursor-pointer transition-colors ${
                           currentProject?.id === prj.id
                             ? 'bg-indigo-50 text-indigo-600 font-semibold dark:bg-indigo-950/40 dark:text-indigo-400'
                             : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/80'
                         }`}
                       >
-                        <span className="truncate">{prj.name}</span>
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <button
+                            type="button"
+                            onClick={(e) => toggleFavoriteProject(e, prj)}
+                            title={prj.isFavorite ? 'Убрать из избранного' : 'В избранное'}
+                            className="shrink-0 text-slate-400 hover:text-amber-400"
+                          >
+                            <Star
+                              className={`w-3.5 h-3.5 ${
+                                prj.isFavorite ? 'fill-amber-400 text-amber-400' : ''
+                              }`}
+                            />
+                          </button>
+                          <span className="truncate">{prj.name}</span>
+                          {prj.isArchived && (
+                            <span title="В архиве" className="shrink-0 flex items-center">
+                              <Archive className="w-3 h-3 text-slate-400" />
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400 shrink-0 ml-1">
                           {prj.key}
                         </span>
-                      </button>
+                      </div>
                     ))}
                   </div>
-                  <div className="border-t border-slate-100 dark:border-slate-800 pt-1 mt-1">
+                  <div className="border-t border-slate-100 dark:border-slate-800 pt-1 mt-1 space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowArchivedProjects((v) => !v)}
+                      className="w-full flex items-center gap-2 px-3 py-1.5 text-[11px] text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition-colors"
+                    >
+                      <Archive className="w-3 h-3" />
+                      {showArchivedProjects ? 'Скрыть архивные' : 'Показать архивные'}
+                    </button>
                     <button
                       onClick={() => {
                         setIsProjectDropdownOpen(false);

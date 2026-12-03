@@ -432,4 +432,103 @@ export class ProjectsService {
     });
     return { success: true };
   }
+
+  // --- Custom Fields ---
+
+  async getCustomFields(projectId: string) {
+    return this.prisma.customField.findMany({
+      where: { projectId },
+      orderBy: [{ order: 'asc' }, { createdAt: 'asc' }],
+    });
+  }
+
+  async createCustomField(
+    projectId: string,
+    dto: { name: string; fieldType?: 'TEXT' | 'NUMBER' | 'SELECT' | 'CHECKBOX'; options?: string[]; isRequired?: boolean },
+  ) {
+    const name = dto.name?.trim();
+    if (!name) {
+      throw new ConflictException('Название поля обязательно');
+    }
+    const existing = await this.prisma.customField.findUnique({
+      where: { projectId_name: { projectId, name } },
+    });
+    if (existing) {
+      throw new ConflictException(`Поле "${name}" уже существует`);
+    }
+    return this.prisma.customField.create({
+      data: {
+        projectId,
+        name,
+        fieldType: dto.fieldType || 'TEXT',
+        options: dto.options ?? undefined,
+        isRequired: Boolean(dto.isRequired),
+      },
+    });
+  }
+
+  async updateCustomField(
+    projectId: string,
+    fieldId: string,
+    dto: { name?: string; fieldType?: 'TEXT' | 'NUMBER' | 'SELECT' | 'CHECKBOX'; options?: string[]; isRequired?: boolean },
+  ) {
+    await this.prisma.customField.updateMany({
+      where: { id: fieldId, projectId },
+      data: {
+        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+        ...(dto.fieldType !== undefined ? { fieldType: dto.fieldType } : {}),
+        ...(dto.options !== undefined ? { options: dto.options } : {}),
+        ...(dto.isRequired !== undefined ? { isRequired: dto.isRequired } : {}),
+      },
+    });
+    return this.prisma.customField.findFirst({ where: { id: fieldId, projectId } });
+  }
+
+  async deleteCustomField(projectId: string, fieldId: string) {
+    await this.prisma.customField.deleteMany({
+      where: { id: fieldId, projectId },
+    });
+    return { success: true };
+  }
+
+  // --- Saved Filters ---
+
+  async getSavedFilters(projectId: string, userId: string) {
+    return this.prisma.savedFilter.findMany({
+      where: {
+        projectId,
+        OR: [{ isShared: true }, { authorId: userId }],
+      },
+      include: {
+        author: { select: { id: true, name: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async createSavedFilter(
+    projectId: string,
+    userId: string,
+    dto: { name: string; criteria: Record<string, any>; isShared?: boolean },
+  ) {
+    return this.prisma.savedFilter.create({
+      data: {
+        projectId,
+        authorId: userId,
+        name: dto.name?.trim() || 'Фильтр',
+        criteria: dto.criteria || {},
+        isShared: dto.isShared !== undefined ? dto.isShared : true,
+      },
+      include: {
+        author: { select: { id: true, name: true } },
+      },
+    });
+  }
+
+  async deleteSavedFilter(projectId: string, filterId: string) {
+    await this.prisma.savedFilter.deleteMany({
+      where: { id: filterId, projectId },
+    });
+    return { success: true };
+  }
 }
