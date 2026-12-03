@@ -1,47 +1,95 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateTestPlanDto } from './dto/create-test-plan.dto';
 import { UpdateTestPlanDto } from './dto/update-test-plan.dto';
+import { TestPointStatus, TestResultStatus, TestRunStatus } from '@prisma/client';
 
 @Injectable()
 export class TestPlansService {
   constructor(private prisma: PrismaService) {}
 
   async create(projectId: string, dto: CreateTestPlanDto) {
-    const { testCaseIds, ...planData } = dto;
+    const { testCaseIds, configurationIds, startDate, endDate, ...planData } = dto;
 
-    return this.prisma.testPlan.create({
+    const plan = await this.prisma.testPlan.create({
       data: {
         ...planData,
         projectId,
-        testCases: testCaseIds && testCaseIds.length > 0
-          ? { connect: testCaseIds.map((id) => ({ id })) }
-          : undefined,
-      },
-      include: {
-        testCases: {
-          include: {
-            suite: { select: { id: true, name: true } },
-            tags: true,
-            steps: { orderBy: { stepOrder: 'asc' } },
-          },
-        },
-        _count: {
-          select: { testCases: true, testRuns: true },
-        },
+        startDate: startDate ? new Date(startDate) : null,
+        endDate: endDate ? new Date(endDate) : null,
+        testCases:
+          testCaseIds && testCaseIds.length > 0
+            ? { connect: testCaseIds.map((id) => ({ id })) }
+            : undefined,
       },
     });
+
+    // Create default suite and test points if testCaseIds were provided
+    if (testCaseIds && testCaseIds.length > 0) {
+      const defaultSuite = await this.prisma.testPlanSuite.create({
+        data: {
+          testPlanId: plan.id,
+          name: 'Основной набор',
+          order: 0,
+        },
+      });
+
+      const configs =
+        configurationIds && configurationIds.length > 0 ? configurationIds : [null];
+
+      const pointsData: Array<{
+        testPlanId: string;
+        testPlanSuiteId: string;
+        testCaseId: string;
+        configurationId: string | null;
+      }> = [];
+
+      for (const tcId of testCaseIds) {
+        for (const cfgId of configs) {
+          pointsData.push({
+            testPlanId: plan.id,
+            testPlanSuiteId: defaultSuite.id,
+            testCaseId: tcId,
+            configurationId: cfgId,
+          });
+        }
+      }
+
+      if (pointsData.length > 0) {
+        await this.prisma.testPoint.createMany({ data: pointsData });
+      }
+    }
+
+    return this.findOne(projectId, plan.id);
   }
 
   async findAll(projectId: string) {
-    return this.prisma.testPlan.findMany({
+    const plans = await this.prisma.testPlan.findMany({
       where: { projectId },
       include: {
+        testPoints: {
+          select: { status: true },
+        },
         _count: {
-          select: { testCases: true, testRuns: true },
+          select: { testCases: true, testRuns: true, suites: true, testPoints: true },
         },
       },
       orderBy: { createdAt: 'desc' },
+    });
+
+    return plans.map((plan) => {
+      const total = plan.testPoints.length;
+      const passed = plan.testPoints.filter((p) => p.status === 'PASSED').length;
+      const failed = plan.testPoints.filter((p) => p.status === 'FAILED').length;
+      const blocked = plan.testPoints.filter((p) => p.status === 'BLOCKED').length;
+      const skipped = plan.testPoints.filter((p) => p.status === 'SKIPPED').length;
+      const notStarted = plan.testPoints.filter((p) => p.status === 'NOT_STARTED').length;
+
+      const { testPoints, ...rest } = plan;
+      return {
+        ...rest,
+        stats: { total, passed, failed, blocked, skipped, notStarted },
+      };
     });
   }
 
@@ -49,6 +97,30 @@ export class TestPlansService {
     const plan = await this.prisma.testPlan.findFirst({
       where: { id, projectId },
       include: {
+        suites: {
+          orderBy: [{ order: 'asc' }, { createdAt: 'asc' }],
+        },
+        testPoints: {
+          include: {
+            testCase: {
+              select: {
+                id: true,
+                numericId: true,
+                title: true,
+                priority: true,
+                status: true,
+                workItemType: true,
+                isAutomated: true,
+                duration: true,
+                suite: { select: { id: true, name: true } },
+                tags: true,
+              },
+            },
+            configuration: true,
+            assignee: { select: { id: true, name: true, email: true } },
+          },
+          orderBy: { createdAt: 'asc' },
+        },
         testCases: {
           include: {
             suite: { select: { id: true, name: true } },
@@ -59,6 +131,9 @@ export class TestPlansService {
         testRuns: {
           orderBy: { createdAt: 'desc' },
           include: {
+            configuration: true,
+            createdBy: { select: { id: true, name: true, email: true } },
+            testResults: { select: { status: true } },
             _count: {
               select: { testResults: true },
             },
@@ -77,28 +152,238 @@ export class TestPlansService {
   async update(projectId: string, id: string, dto: UpdateTestPlanDto) {
     await this.findOne(projectId, id);
 
-    const { testCaseIds, ...planData } = dto;
+    const { testCaseIds, startDate, endDate, ...planData } = dto;
 
-    return this.prisma.testPlan.update({
+    await this.prisma.testPlan.update({
       where: { id },
       data: {
         ...planData,
-        testCases: testCaseIds !== undefined
-          ? { set: testCaseIds.map((cId) => ({ id: cId })) }
-          : undefined,
-      },
-      include: {
-        testCases: {
-          include: { tags: true },
-        },
+        startDate:
+          startDate === null ? null : startDate ? new Date(startDate) : undefined,
+        endDate: endDate === null ? null : endDate ? new Date(endDate) : undefined,
+        testCases:
+          testCaseIds !== undefined
+            ? { set: testCaseIds.map((cId) => ({ id: cId })) }
+            : undefined,
       },
     });
+
+    return this.findOne(projectId, id);
   }
 
   async remove(projectId: string, id: string) {
     await this.findOne(projectId, id);
     return this.prisma.testPlan.delete({
       where: { id },
+    });
+  }
+
+  // --- Test Plan Suites ---
+
+  async createSuite(
+    projectId: string,
+    planId: string,
+    dto: { name: string; parentId?: string },
+  ) {
+    await this.findOne(projectId, planId);
+    const count = await this.prisma.testPlanSuite.count({
+      where: { testPlanId: planId },
+    });
+    return this.prisma.testPlanSuite.create({
+      data: {
+        testPlanId: planId,
+        name: dto.name,
+        parentId: dto.parentId || null,
+        order: count,
+      },
+    });
+  }
+
+  async updateSuite(
+    projectId: string,
+    planId: string,
+    suiteId: string,
+    dto: { name?: string; order?: number },
+  ) {
+    await this.findOne(projectId, planId);
+    return this.prisma.testPlanSuite.update({
+      where: { id: suiteId },
+      data: {
+        name: dto.name,
+        order: dto.order,
+      },
+    });
+  }
+
+  async removeSuite(projectId: string, planId: string, suiteId: string) {
+    await this.findOne(projectId, planId);
+    return this.prisma.testPlanSuite.delete({
+      where: { id: suiteId },
+    });
+  }
+
+  // --- Test Points ---
+
+  async addPointsToSuite(
+    projectId: string,
+    planId: string,
+    suiteId: string,
+    dto: {
+      testCaseIds: string[];
+      configurationIds?: string[];
+      assigneeId?: string | null;
+    },
+  ) {
+    await this.findOne(projectId, planId);
+    if (!dto.testCaseIds || dto.testCaseIds.length === 0) {
+      throw new BadRequestException('Выберите хотя бы один тест-кейс');
+    }
+
+    const configs =
+      dto.configurationIds && dto.configurationIds.length > 0
+        ? dto.configurationIds
+        : [null];
+
+    const existing = await this.prisma.testPoint.findMany({
+      where: { testPlanSuiteId: suiteId },
+      select: { testCaseId: true, configurationId: true },
+    });
+
+    const existingSet = new Set(
+      existing.map((e) => `${e.testCaseId}::${e.configurationId ?? 'null'}`),
+    );
+
+    const toCreate: Array<{
+      testPlanId: string;
+      testPlanSuiteId: string;
+      testCaseId: string;
+      configurationId: string | null;
+      assigneeId: string | null;
+    }> = [];
+
+    for (const tcId of dto.testCaseIds) {
+      for (const cfgId of configs) {
+        const key = `${tcId}::${cfgId ?? 'null'}`;
+        if (!existingSet.has(key)) {
+          toCreate.push({
+            testPlanId: planId,
+            testPlanSuiteId: suiteId,
+            testCaseId: tcId,
+            configurationId: cfgId,
+            assigneeId: dto.assigneeId || null,
+          });
+        }
+      }
+    }
+
+    if (toCreate.length > 0) {
+      await this.prisma.testPoint.createMany({ data: toCreate });
+    }
+
+    return { created: toCreate.length };
+  }
+
+  async bulkUpdatePoints(
+    projectId: string,
+    planId: string,
+    dto: {
+      pointIds: string[];
+      assigneeId?: string | null;
+      status?: TestPointStatus;
+      configurationId?: string | null;
+    },
+  ) {
+    await this.findOne(projectId, planId);
+    if (!dto.pointIds || dto.pointIds.length === 0) {
+      return { updated: 0 };
+    }
+
+    const data: any = {};
+    if (dto.assigneeId !== undefined) data.assigneeId = dto.assigneeId;
+    if (dto.status !== undefined) data.status = dto.status;
+    if (dto.configurationId !== undefined) data.configurationId = dto.configurationId;
+
+    const res = await this.prisma.testPoint.updateMany({
+      where: { id: { in: dto.pointIds }, testPlanId: planId },
+      data,
+    });
+
+    return { updated: res.count };
+  }
+
+  async bulkDeletePoints(
+    projectId: string,
+    planId: string,
+    dto: { pointIds: string[] },
+  ) {
+    await this.findOne(projectId, planId);
+    if (!dto.pointIds || dto.pointIds.length === 0) {
+      return { deleted: 0 };
+    }
+    const res = await this.prisma.testPoint.deleteMany({
+      where: { id: { in: dto.pointIds }, testPlanId: planId },
+    });
+    return { deleted: res.count };
+  }
+
+  async launchRunFromPlan(
+    projectId: string,
+    planId: string,
+    userId: string,
+    dto: {
+      title?: string;
+      environment?: string;
+      pointIds?: string[];
+      suiteId?: string;
+      configurationId?: string;
+    },
+  ) {
+    const plan = await this.findOne(projectId, planId);
+
+    let points = plan.testPoints;
+    if (dto.pointIds && dto.pointIds.length > 0) {
+      const set = new Set(dto.pointIds);
+      points = points.filter((p) => set.has(p.id));
+    } else if (dto.suiteId) {
+      points = points.filter((p) => p.testPlanSuiteId === dto.suiteId);
+    }
+    if (dto.configurationId) {
+      points = points.filter((p) => p.configurationId === dto.configurationId);
+    }
+
+    // Deduplicate by testCaseId because TestResult has @@unique([testRunId, testCaseId])
+    const uniqueByCase = new Map<string, (typeof points)[number]>();
+    for (const p of points) {
+      if (!uniqueByCase.has(p.testCaseId)) {
+        uniqueByCase.set(p.testCaseId, p);
+      }
+    }
+
+    const selectedPoints = Array.from(uniqueByCase.values());
+    if (selectedPoints.length === 0) {
+      throw new BadRequestException('Нет точек тестирования для запуска');
+    }
+
+    const configName =
+      selectedPoints[0]?.configuration?.name || dto.environment || 'Default';
+
+    return this.prisma.testRun.create({
+      data: {
+        projectId,
+        testPlanId: planId,
+        configurationId: dto.configurationId || selectedPoints[0]?.configurationId || null,
+        createdById: userId || null,
+        title: dto.title || `${plan.title} — ${configName}`,
+        environment: dto.environment || configName,
+        status: TestRunStatus.IN_PROGRESS,
+        testResults: {
+          create: selectedPoints.map((p) => ({
+            testCaseId: p.testCaseId,
+            testPointId: p.id,
+            status: TestResultStatus.BLOCKED,
+          })),
+        },
+      },
     });
   }
 }

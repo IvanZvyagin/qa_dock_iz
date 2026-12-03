@@ -1,4 +1,4 @@
-import { IsArray, IsEnum, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsDateString, IsEnum, IsOptional, IsString } from 'class-validator';
 import { TestPlanStatus } from '@prisma/client';
 
 export class UpdateTestPlanDto {
@@ -13,6 +13,22 @@ export class UpdateTestPlanDto {
   @IsOptional()
   @IsEnum(TestPlanStatus)
   status?: TestPlanStatus;
+
+  @IsOptional()
+  @IsDateString()
+  startDate?: string | null;
+
+  @IsOptional()
+  @IsDateString()
+  endDate?: string | null;
+
+  @IsOptional()
+  @IsString()
+  build?: string | null;
+
+  @IsOptional()
+  @IsString()
+  productName?: string | null;
 
   @IsOptional()
   @IsArray()

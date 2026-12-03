@@ -64,6 +64,14 @@ enum TestResultStatus {
   BLOCKED
 }
 
+enum TestPointStatus {
+  NOT_STARTED
+  PASSED
+  FAILED
+  BLOCKED
+  SKIPPED
+}
+
 // ------------------------------------------------------
 // Core Entities
 // ------------------------------------------------------
@@ -82,6 +90,7 @@ model User {
   createdRuns    TestRun[]         @relation("RunCreator")
   authoredCases  TestCase[]        @relation("TestCaseAuthor")
   caseVersions   TestCaseVersion[] @relation("VersionAuthor")
+  assignedPoints TestPoint[]       @relation("TestPointAssignee")
 
   @@map("users")
 }
@@ -98,9 +107,10 @@ model Project {
   members     ProjectMember[]
   testSuites  TestSuite[]
   testCases   TestCase[]
-  tags        Tag[]
-  testPlans   TestPlan[]
-  testRuns    TestRun[]
+  tags           Tag[]
+  testPlans      TestPlan[]
+  testRuns       TestRun[]
+  configurations Configuration[]
 
   @@map("projects")
 }
@@ -172,6 +182,7 @@ model TestCase {
   testResults    TestResult[]
   versions       TestCaseVersion[]
   attachments    Attachment[]
+  testPoints     TestPoint[]
 
   @@index([projectId, suiteId])
   @@index([projectId, automationId])
@@ -248,38 +259,105 @@ model Tag {
   @@map("tags")
 }
 
+model Configuration {
+  id           String      @id @default(uuid())
+  projectId    String      @map("project_id")
+  name         String
+  description  String?
+  isDefault    Boolean     @default(false) @map("is_default")
+  capabilities Json?       // e.g. { "OS": "Windows 11", "Browser": "Chrome 130" }
+  createdAt    DateTime    @default(now()) @map("created_at")
+  updatedAt    DateTime    @updatedAt @map("updated_at")
+
+  project      Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  testPoints   TestPoint[]
+  testRuns     TestRun[]
+
+  @@index([projectId])
+  @@map("configurations")
+}
+
 model TestPlan {
-  id          String         @id @default(uuid())
-  projectId   String         @map("project_id")
+  id          String          @id @default(uuid())
+  projectId   String          @map("project_id")
   title       String
   description String?
-  status      TestPlanStatus @default(PLANNED)
-  createdAt   DateTime       @default(now()) @map("created_at")
-  updatedAt   DateTime       @updatedAt @map("updated_at")
+  status      TestPlanStatus  @default(PLANNED)
+  startDate   DateTime?       @map("start_date")
+  endDate     DateTime?       @map("end_date")
+  build       String?
+  productName String?         @map("product_name")
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
 
-  project     Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  testCases   TestCase[]     @relation("TestPlanCases")
+  project     Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  testCases   TestCase[]      @relation("TestPlanCases")
   testRuns    TestRun[]
+  suites      TestPlanSuite[]
+  testPoints  TestPoint[]
 
   @@index([projectId, status])
   @@map("test_plans")
 }
 
-model TestRun {
-  id          String        @id @default(uuid())
-  projectId   String        @map("project_id")
-  testPlanId  String?       @map("test_plan_id")
-  createdById String?       @map("created_by_id")
-  title       String
-  environment String?       // e.g. "staging", "production", "ci-pipeline-42"
-  status      TestRunStatus @default(QUEUED)
-  createdAt   DateTime      @default(now()) @map("created_at")
-  updatedAt   DateTime      @updatedAt @map("updated_at")
+model TestPlanSuite {
+  id         String          @id @default(uuid())
+  testPlanId String          @map("test_plan_id")
+  name       String
+  parentId   String?         @map("parent_id")
+  order      Int             @default(0)
+  createdAt  DateTime        @default(now()) @map("created_at")
+  updatedAt  DateTime        @updatedAt @map("updated_at")
 
-  project     Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  testPlan    TestPlan?     @relation(fields: [testPlanId], references: [id], onDelete: SetNull)
-  createdBy   User?         @relation("RunCreator", fields: [createdById], references: [id], onDelete: SetNull)
-  testResults TestResult[]
+  testPlan   TestPlan        @relation(fields: [testPlanId], references: [id], onDelete: Cascade)
+  parent     TestPlanSuite?  @relation("PlanSuiteHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
+  children   TestPlanSuite[] @relation("PlanSuiteHierarchy")
+  testPoints TestPoint[]
+
+  @@index([testPlanId])
+  @@map("test_plan_suites")
+}
+
+model TestPoint {
+  id              String          @id @default(uuid())
+  testPlanId      String          @map("test_plan_id")
+  testPlanSuiteId String          @map("test_plan_suite_id")
+  testCaseId      String          @map("test_case_id")
+  configurationId String?         @map("configuration_id")
+  assigneeId      String?         @map("assignee_id")
+  status          TestPointStatus @default(NOT_STARTED)
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+
+  testPlan        TestPlan        @relation(fields: [testPlanId], references: [id], onDelete: Cascade)
+  testPlanSuite   TestPlanSuite   @relation(fields: [testPlanSuiteId], references: [id], onDelete: Cascade)
+  testCase        TestCase        @relation(fields: [testCaseId], references: [id], onDelete: Cascade)
+  configuration   Configuration?  @relation(fields: [configurationId], references: [id], onDelete: SetNull)
+  assignee        User?           @relation("TestPointAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+
+  @@index([testPlanId])
+  @@index([testPlanSuiteId])
+  @@index([testCaseId])
+  @@map("test_points")
+}
+
+model TestRun {
+  id              String         @id @default(uuid())
+  projectId       String         @map("project_id")
+  testPlanId      String?        @map("test_plan_id")
+  configurationId String?        @map("configuration_id")
+  createdById     String?        @map("created_by_id")
+  title           String
+  environment     String?        // e.g. "staging", "production", "ci-pipeline-42"
+  status          TestRunStatus  @default(QUEUED)
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+
+  project         Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  testPlan        TestPlan?      @relation(fields: [testPlanId], references: [id], onDelete: SetNull)
+  configuration   Configuration? @relation(fields: [configurationId], references: [id], onDelete: SetNull)
+  createdBy       User?          @relation("RunCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  testResults     TestResult[]
 
   @@index([projectId, status])
   @@map("test_runs")
@@ -289,6 +367,7 @@ model TestResult {
   id            String           @id @default(uuid())
   testRunId     String           @map("test_run_id")
   testCaseId    String           @map("test_case_id")
+  testPointId   String?          @map("test_point_id")
   status        TestResultStatus @default(BLOCKED)
   actualResult  String?          @map("actual_result")
   executionTime Float?           @map("execution_time") // in seconds (supports fractional values from JUnit XML)

@@ -10,6 +10,7 @@ import {
   Layers,
   ShieldCheck,
   CheckCircle2,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useAppStore, Project } from '../../store/useAppStore';
 import { ThemeToggle } from './ThemeToggle';
@@ -66,6 +67,11 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
       count: currentProject?._count?.testRuns,
     },
     {
+      id: 'configurations' as const,
+      label: 'Конфигурации',
+      icon: SlidersHorizontal,
+    },
+    {
       id: 'automation' as const,
       label: 'CI/CD Автоматизация',
       icon: Webhook,
@@ -80,6 +86,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
         return 'Тест-планы';
       case 'test-runs':
         return 'Тест-раны';
+      case 'configurations':
+        return 'Конфигурации';
       case 'automation':
         return 'CI/CD Автоматизация';
       default:

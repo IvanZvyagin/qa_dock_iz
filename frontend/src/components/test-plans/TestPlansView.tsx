@@ -1,57 +1,122 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Plus,
   Search,
-  CheckCircle2,
   Play,
-  Clock,
-  ChevronRight,
+  ChevronLeft,
   X,
   Folder,
-  AlertCircle,
-  Copy,
+  FolderPlus,
+  Trash2,
+  Edit3,
   Check,
-  Filter,
-  Layers,
   ListChecks,
-  Sparkles,
-  ExternalLink,
-  ShieldCheck,
-  ArrowRight,
+  FileText,
   Bot,
-  UserCheck,
-  CheckSquare,
-  Square,
+  User,
+  Calendar,
+  Layers,
+  BarChart3,
+  PlaySquare,
+  SlidersHorizontal,
+  ExternalLink,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { api } from '../../lib/api';
-import { cn, getStatusColor, getStatusLabel, getPriorityColor, getPriorityLabel } from '../../lib/utils';
+import { cn, getPriorityColor, getPriorityLabel } from '../../lib/utils';
 import { TableSkeleton } from '../ui/Skeleton';
 import { useToast } from '../ui/Toast';
 
+const PLAN_STATUS_META: Record<string, { label: string; cls: string }> = {
+  PLANNED: {
+    label: 'Новый',
+    cls: 'bg-slate-500/15 text-slate-300 border-slate-500/30',
+  },
+  IN_PROGRESS: {
+    label: 'В работе',
+    cls: 'bg-blue-500/15 text-blue-400 border-blue-500/30',
+  },
+  COMPLETED: {
+    label: 'Завершён',
+    cls: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+  },
+  ARCHIVED: {
+    label: 'Архив',
+    cls: 'bg-zinc-500/15 text-zinc-400 border-zinc-500/30',
+  },
+};
+
+const POINT_STATUS_META: Record<string, { label: string; cls: string; dot: string }> = {
+  NOT_STARTED: {
+    label: 'Не запущен',
+    cls: 'bg-slate-500/15 text-slate-300 border-slate-500/30',
+    dot: 'bg-slate-400',
+  },
+  PASSED: {
+    label: 'Пройден',
+    cls: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+    dot: 'bg-emerald-500',
+  },
+  FAILED: {
+    label: 'Провален',
+    cls: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
+    dot: 'bg-rose-500',
+  },
+  BLOCKED: {
+    label: 'Заблокирован',
+    cls: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+    dot: 'bg-amber-500',
+  },
+  SKIPPED: {
+    label: 'Пропущен',
+    cls: 'bg-zinc-500/15 text-zinc-400 border-zinc-500/30',
+    dot: 'bg-zinc-400',
+  },
+};
+
 export const TestPlansView: React.FC = () => {
-  const { currentProject, setActiveTab, setActiveTestRunId } = useAppStore();
+  const { currentProject, setActiveTestRunId } = useAppStore();
   const queryClient = useQueryClient();
   const toast = useToast();
 
-  // Search & Filter state
+  // List view state
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Quick Run state inside Drawer
-  const [launchEnv, setLaunchEnv] = useState('staging');
-  const [isLaunching, setIsLaunching] = useState(false);
-
-  // Creation modal state
+  // Create Plan modal state
   const [isCreating, setIsCreating] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [build, setBuild] = useState('');
+  const [productName, setProductName] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
-  const [planError, setPlanError] = useState<string | null>(null);
+  const [selectedConfigIds, setSelectedConfigIds] = useState<string[]>([]);
   const [modalSearch, setModalSearch] = useState('');
+
+  // Workspace state
+  const [workspaceTab, setWorkspaceTab] = useState<'suites' | 'runs' | 'analytics'>('suites');
+  const [selectedSuiteId, setSelectedSuiteId] = useState<string | null>(null);
+  const [selectedPointIds, setSelectedPointIds] = useState<string[]>([]);
+  const [pointSearch, setPointSearch] = useState('');
+  const [pointStatusFilter, setPointStatusFilter] = useState('');
+  const [pointConfigFilter, setPointConfigFilter] = useState('');
+
+  // Suite creation / rename
+  const [isAddingSuite, setIsAddingSuite] = useState(false);
+  const [newSuiteName, setNewSuiteName] = useState('');
+  const [editingSuiteId, setEditingSuiteId] = useState<string | null>(null);
+  const [editingSuiteName, setEditingSuiteName] = useState('');
+
+  // Add Tests to Suite modal
+  const [isAddTestsOpen, setIsAddTestsOpen] = useState(false);
+  const [addTestsSearch, setAddTestsSearch] = useState('');
+  const [addTestsCaseIds, setAddTestsCaseIds] = useState<string[]>([]);
+  const [addTestsConfigIds, setAddTestsConfigIds] = useState<string[]>([]);
+  const [addTestsAssigneeId, setAddTestsAssigneeId] = useState<string>('');
 
   // Fetch Test Plans
   const { data: plans = [], isLoading } = useQuery({
@@ -64,7 +129,7 @@ export const TestPlansView: React.FC = () => {
     enabled: !!currentProject?.id,
   });
 
-  // Fetch Single Plan Details when Drawer is open
+  // Fetch Single Plan Details
   const { data: selectedPlan, isLoading: isLoadingDetail } = useQuery({
     queryKey: ['test-plan-detail', currentProject?.id, selectedPlanId],
     queryFn: async () => {
@@ -75,751 +140,1513 @@ export const TestPlansView: React.FC = () => {
     enabled: !!currentProject?.id && !!selectedPlanId,
   });
 
-  // Fetch Available Test Cases to attach when creating a plan
+  // Fetch Project Configurations
+  const { data: configurations = [] } = useQuery({
+    queryKey: ['configurations', currentProject?.id],
+    queryFn: async () => {
+      if (!currentProject?.id) return [];
+      const res = await api.get(`/projects/${currentProject.id}/configurations`);
+      return res.data;
+    },
+    enabled: !!currentProject?.id,
+  });
+
+  // Fetch Project Details (for members / assignees)
+  const { data: projectDetail } = useQuery({
+    queryKey: ['project-detail', currentProject?.id],
+    queryFn: async () => {
+      if (!currentProject?.id) return null;
+      const res = await api.get(`/projects/${currentProject.id}`);
+      return res.data;
+    },
+    enabled: !!currentProject?.id,
+  });
+
+  const members: Array<{ id: string; name: string; email: string }> = useMemo(() => {
+    return (projectDetail?.members || []).map((m: any) => m.user).filter(Boolean);
+  }, [projectDetail]);
+
+  // Fetch Available Test Cases for modals
   const { data: testCases = [] } = useQuery({
     queryKey: ['test-cases-all', currentProject?.id],
     queryFn: async () => {
       if (!currentProject?.id) return [];
-      const res = await api.get(`/projects/${currentProject.id}/test-cases?limit=150`);
+      const res = await api.get(`/projects/${currentProject.id}/test-cases?limit=300`);
       return res.data.items || [];
     },
-    enabled: isCreating && !!currentProject?.id,
+    enabled: (isCreating || isAddTestsOpen) && !!currentProject?.id,
   });
 
-  // Create Plan Mutation
+  // Mutations
   const createPlanMutation = useMutation({
     mutationFn: async () => {
-      if (!currentProject?.id) {
-        throw new Error('Проект не выбран. Пожалуйста, выберите проект.');
-      }
-      if (!title.trim()) {
-        throw new Error('Пожалуйста, введите название тест-плана.');
-      }
+      if (!currentProject?.id) throw new Error('Проект не выбран');
+      if (!title.trim()) throw new Error('Введите название тест-плана');
       const res = await api.post(`/projects/${currentProject.id}/test-plans`, {
         title: title.trim(),
         description: description.trim() || undefined,
+        build: build.trim() || undefined,
+        productName: productName.trim() || undefined,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
         testCaseIds: selectedCaseIds.length > 0 ? selectedCaseIds : undefined,
+        configurationIds: selectedConfigIds.length > 0 ? selectedConfigIds : undefined,
       });
       return res.data;
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['test-plans', currentProject?.id] });
       queryClient.invalidateQueries({ queryKey: ['projects'] });
-      toast.success('Тест-план сохранён', `«${title.trim()}» успешно создан`);
+      toast.success('Тест-план создан', `«${title.trim()}»`);
       setIsCreating(false);
       setTitle('');
       setDescription('');
+      setBuild('');
+      setProductName('');
+      setStartDate('');
+      setEndDate('');
       setSelectedCaseIds([]);
-      setPlanError(null);
-      setSelectedPlanId(data.id); // auto-open in drawer
+      setSelectedConfigIds([]);
+      setSelectedPlanId(data.id);
+      setSelectedSuiteId(null);
     },
     onError: (err: any) => {
-      console.error('Failed to create test plan', err);
-      const msg = err.response?.data?.message || err.message;
-      const errorMsg = Array.isArray(msg) ? msg.join(', ') : (msg || 'Не удалось сохранить тест-план.');
-      setPlanError(errorMsg);
-      toast.error('Ошибка сохранения плана', errorMsg);
+      toast.error('Ошибка', err.response?.data?.message || err.message);
     },
   });
 
-  // Quick Run Launch Mutation
-  const handleLaunchPlan = async (plan: any) => {
-    if (!currentProject?.id || !plan) return;
-    setIsLaunching(true);
-    try {
-      const res = await api.post(`/projects/${currentProject.id}/test-runs`, {
-        title: `${plan.title} (Запуск #${(plan._count?.testRuns || plan.testRuns?.length || 0) + 1})`,
-        environment: launchEnv,
-        testPlanId: plan.id,
-      });
-      toast.success('Тестовый запуск начат', `План «${plan.title}» запущен в среде ${launchEnv}`);
-      queryClient.invalidateQueries({ queryKey: ['test-runs', currentProject.id] });
-      queryClient.invalidateQueries({ queryKey: ['test-plans', currentProject.id] });
-      setActiveTestRunId(res.data.id);
-    } catch (err: any) {
-      toast.error('Ошибка запуска прогона', err.response?.data?.message || 'Не удалось запустить тест-план');
-    } finally {
-      setIsLaunching(false);
+  const updatePlanMutation = useMutation({
+    mutationFn: async (payload: any) => {
+      if (!currentProject?.id || !selectedPlanId) return;
+      return api.patch(`/projects/${currentProject.id}/test-plans/${selectedPlanId}`, payload);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['test-plan-detail', currentProject?.id, selectedPlanId] });
+      queryClient.invalidateQueries({ queryKey: ['test-plans', currentProject?.id] });
+    },
+  });
+
+  const deletePlanMutation = useMutation({
+    mutationFn: async (planId: string) => {
+      if (!currentProject?.id) return;
+      return api.delete(`/projects/${currentProject.id}/test-plans/${planId}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['test-plans', currentProject?.id] });
+      queryClient.invalidateQueries({ queryKey: ['projects'] });
+      setSelectedPlanId(null);
+      toast.success('Удалено', 'Тест-план удалён');
+    },
+  });
+
+  const createSuiteMutation = useMutation({
+    mutationFn: async (name: string) => {
+      if (!currentProject?.id || !selectedPlanId) return;
+      const res = await api.post(
+        `/projects/${currentProject.id}/test-plans/${selectedPlanId}/suites`,
+        { name },
+      );
+      return res.data;
+    },
+    onSuccess: (suite) => {
+      queryClient.invalidateQueries({ queryKey: ['test-plan-detail', currentProject?.id, selectedPlanId] });
+      setIsAddingSuite(false);
+      setNewSuiteName('');
+      if (suite?.id) setSelectedSuiteId(suite.id);
+    },
+  });
+
+  const updateSuiteMutation = useMutation({
+    mutationFn: async ({ suiteId, name }: { suiteId: string; name: string }) => {
+      if (!currentProject?.id || !selectedPlanId) return;
+      return api.patch(
+        `/projects/${currentProject.id}/test-plans/${selectedPlanId}/suites/${suiteId}`,
+        { name },
+      );
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['test-plan-detail', currentProject?.id, selectedPlanId] });
+      setEditingSuiteId(null);
+    },
+  });
+
+  const deleteSuiteMutation = useMutation({
+    mutationFn: async (suiteId: string) => {
+      if (!currentProject?.id || !selectedPlanId) return;
+      return api.delete(
+        `/projects/${currentProject.id}/test-plans/${selectedPlanId}/suites/${suiteId}`,
+      );
+    },
+    onSuccess: (_, suiteId) => {
+      queryClient.invalidateQueries({ queryKey: ['test-plan-detail', currentProject?.id, selectedPlanId] });
+      if (selectedSuiteId === suiteId) setSelectedSuiteId(null);
+    },
+  });
+
+  const addPointsMutation = useMutation({
+    mutationFn: async () => {
+      if (!currentProject?.id || !selectedPlanId) return;
+      let targetSuiteId = selectedSuiteId;
+      if (!targetSuiteId) {
+        if (selectedPlan?.suites?.length > 0) {
+          targetSuiteId = selectedPlan.suites[0].id;
+        } else {
+          const sRes = await api.post(
+            `/projects/${currentProject.id}/test-plans/${selectedPlanId}/suites`,
+            { name: 'Основной набор' },
+          );
+          targetSuiteId = sRes.data.id;
+        }
+      }
+      return api.post(
+        `/projects/${currentProject.id}/test-plans/${selectedPlanId}/suites/${targetSuiteId}/points`,
+        {
+          testCaseIds: addTestsCaseIds,
+          configurationIds: addTestsConfigIds.length > 0 ? addTestsConfigIds : undefined,
+          assigneeId: addTestsAssigneeId || null,
+        },
+      );
+    },
+    onSuccess: (res: any) => {
+      queryClient.invalidateQueries({ queryKey: ['test-plan-detail', currentProject?.id, selectedPlanId] });
+      queryClient.invalidateQueries({ queryKey: ['test-plans', currentProject?.id] });
+      toast.success('Точки добавлены', `Создано точек тестирования: ${res?.data?.created ?? 0}`);
+      setIsAddTestsOpen(false);
+      setAddTestsCaseIds([]);
+      setAddTestsConfigIds([]);
+      setAddTestsAssigneeId('');
+    },
+    onError: (err: any) => {
+      toast.error('Ошибка', err.response?.data?.message || err.message);
+    },
+  });
+
+  const bulkUpdatePointsMutation = useMutation({
+    mutationFn: async (payload: {
+      pointIds: string[];
+      assigneeId?: string | null;
+      status?: string;
+    }) => {
+      if (!currentProject?.id || !selectedPlanId) return;
+      return api.patch(
+        `/projects/${currentProject.id}/test-plans/${selectedPlanId}/points/bulk`,
+        payload,
+      );
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['test-plan-detail', currentProject?.id, selectedPlanId] });
+      queryClient.invalidateQueries({ queryKey: ['test-plans', currentProject?.id] });
+    },
+  });
+
+  const bulkDeletePointsMutation = useMutation({
+    mutationFn: async (pointIds: string[]) => {
+      if (!currentProject?.id || !selectedPlanId) return;
+      return api.post(
+        `/projects/${currentProject.id}/test-plans/${selectedPlanId}/points/bulk-delete`,
+        { pointIds },
+      );
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['test-plan-detail', currentProject?.id, selectedPlanId] });
+      queryClient.invalidateQueries({ queryKey: ['test-plans', currentProject?.id] });
+      setSelectedPointIds([]);
+      toast.success('Удалено', 'Выбранные точки удалены');
+    },
+  });
+
+  const launchRunMutation = useMutation({
+    mutationFn: async (payload: { pointIds?: string[]; suiteId?: string; title?: string }) => {
+      if (!currentProject?.id || !selectedPlanId) return;
+      const res = await api.post(
+        `/projects/${currentProject.id}/test-plans/${selectedPlanId}/run`,
+        payload,
+      );
+      return res.data;
+    },
+    onSuccess: (run) => {
+      queryClient.invalidateQueries({ queryKey: ['test-plan-detail', currentProject?.id, selectedPlanId] });
+      queryClient.invalidateQueries({ queryKey: ['test-runs', currentProject?.id] });
+      toast.success('Тест-ран запущен', run.title);
+      setActiveTestRunId(run.id);
+    },
+    onError: (err: any) => {
+      toast.error('Не удалось запустить', err.response?.data?.message || err.message);
+    },
+  });
+
+  // Filtered plans for list view
+  const filteredPlans = useMemo(() => {
+    return plans.filter((p: any) => {
+      const matchSearch =
+        !search.trim() ||
+        p.title.toLowerCase().includes(search.toLowerCase()) ||
+        (p.build || '').toLowerCase().includes(search.toLowerCase());
+      const matchStatus = !statusFilter || p.status === statusFilter;
+      return matchSearch && matchStatus;
+    });
+  }, [plans, search, statusFilter]);
+
+  // Filtered points for workspace
+  const filteredPoints = useMemo(() => {
+    const pts = selectedPlan?.testPoints || [];
+    return pts.filter((pt: any) => {
+      if (selectedSuiteId && pt.testPlanSuiteId !== selectedSuiteId) return false;
+      if (pointStatusFilter && pt.status !== pointStatusFilter) return false;
+      if (pointConfigFilter && pt.configurationId !== pointConfigFilter) return false;
+      if (pointSearch.trim()) {
+        const q = pointSearch.toLowerCase();
+        const matchTitle = pt.testCase?.title?.toLowerCase().includes(q);
+        const matchId = String(pt.testCase?.numericId || '').includes(q);
+        if (!matchTitle && !matchId) return false;
+      }
+      return true;
+    });
+  }, [selectedPlan, selectedSuiteId, pointStatusFilter, pointConfigFilter, pointSearch]);
+
+  // Plan stats
+  const planStats = useMemo(() => {
+    const pts = selectedPlan?.testPoints || [];
+    const total = pts.length;
+    const passed = pts.filter((p: any) => p.status === 'PASSED').length;
+    const failed = pts.filter((p: any) => p.status === 'FAILED').length;
+    const blocked = pts.filter((p: any) => p.status === 'BLOCKED').length;
+    const skipped = pts.filter((p: any) => p.status === 'SKIPPED').length;
+    const notStarted = pts.filter((p: any) => p.status === 'NOT_STARTED').length;
+    return { total, passed, failed, blocked, skipped, notStarted };
+  }, [selectedPlan]);
+
+  const renderProgressBar = (stats: {
+    total: number;
+    passed: number;
+    failed: number;
+    blocked: number;
+    skipped: number;
+    notStarted: number;
+  }) => {
+    if (!stats || stats.total === 0) {
+      return <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden" />;
     }
-  };
-
-  const copyToClipboard = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    toast.success('Скопировано в буфер', 'Идентификатор тест-плана скопирован');
-    setTimeout(() => setCopiedId(null), 2000);
-  };
-
-  const toggleSelectCase = (id: string) => {
-    setSelectedCaseIds((prev) =>
-      prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id],
+    const pct = (n: number) => `${(n / stats.total) * 100}%`;
+    return (
+      <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden flex">
+        {stats.passed > 0 && <div style={{ width: pct(stats.passed) }} className="bg-emerald-500" />}
+        {stats.failed > 0 && <div style={{ width: pct(stats.failed) }} className="bg-rose-500" />}
+        {stats.blocked > 0 && <div style={{ width: pct(stats.blocked) }} className="bg-amber-500" />}
+        {stats.skipped > 0 && <div style={{ width: pct(stats.skipped) }} className="bg-zinc-500" />}
+      </div>
     );
   };
 
-  const handleOpenModal = () => {
-    setIsCreating(true);
-    setPlanError(null);
-    setTitle('');
-    setDescription('');
-    setSelectedCaseIds(testCases.map((c: any) => c.id));
-  };
+  // ============================================================================
+  // WORKSPACE VIEW (Selected Test Plan)
+  // ============================================================================
+  if (selectedPlanId) {
+    const suites = selectedPlan?.suites || [];
+    const allPoints = selectedPlan?.testPoints || [];
 
-  // Filtered plans
-  const filteredPlans = plans.filter((plan: any) => {
-    const matchesSearch =
-      !search ||
-      plan.title?.toLowerCase().includes(search.toLowerCase()) ||
-      plan.description?.toLowerCase().includes(search.toLowerCase());
-    const matchesStatus = !statusFilter || plan.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  });
+    return (
+      <div className="flex-1 flex flex-col h-full bg-slate-50 dark:bg-[#0b0e14] overflow-hidden">
+        {/* Top Header */}
+        <div className="px-6 py-3.5 border-b border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#111318] shrink-0">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                onClick={() => {
+                  setSelectedPlanId(null);
+                  setSelectedSuiteId(null);
+                  setSelectedPointIds([]);
+                }}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs text-slate-500 hover:text-white hover:bg-slate-800 transition-colors shrink-0"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                Все тест-планы
+              </button>
 
-  // Group suites for Drawer breakdown
-  const planSuitesMap: { [suiteName: string]: number } = {};
-  if (selectedPlan?.testCases) {
-    selectedPlan.testCases.forEach((tc: any) => {
-      const suiteName = tc.suite?.name || 'Без папки (Корень)';
-      planSuitesMap[suiteName] = (planSuitesMap[suiteName] || 0) + 1;
-    });
-  }
-
-  return (
-    <div className="space-y-4">
-      {/* Header Bar: Linear Minimalist with Rostelecom Corporate Accent */}
-      <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-white dark:bg-[#0c101c] p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-800/80 shadow-xs transition-colors">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-[#7700FF] to-[#FF4F12] flex items-center justify-center text-white shadow-md shadow-[#7700FF]/25 shrink-0">
-            <Layers className="w-4 h-4" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-xs font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
-                Тест-планы и спецификации
-              </h2>
-              <span className="text-[10px] px-1.5 py-0.2 rounded font-mono font-semibold bg-[#7700FF]/10 text-[#7700FF] dark:bg-[#7700FF]/20 dark:text-[#C084FC] border border-[#7700FF]/20">
-                РТК Quality Gate
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Комплексные наборы тест-кейсов для регрессионных и релизных циклов
-            </p>
-          </div>
-        </div>
-
-        {/* Action Controls */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Search */}
-          <div className="relative min-w-[220px]">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Поиск по названию или описанию..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-lg text-xs text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-[#7700FF] transition-colors"
-            />
-          </div>
-
-          {/* Status Filter */}
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-lg text-xs text-slate-700 dark:text-slate-300 focus:outline-none focus:border-[#7700FF]"
-          >
-            <option value="">Все статусы</option>
-            <option value="PLANNED">Запланирован</option>
-            <option value="IN_PROGRESS">В процессе</option>
-            <option value="COMPLETED">Завершён</option>
-          </select>
-
-          {/* Create Button with Rostelecom Gradient */}
-          <button
-            onClick={handleOpenModal}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-gradient-to-r from-[#7700FF] to-[#FF4F12] hover:opacity-95 text-white rounded-lg text-xs font-semibold shadow-rt transition-all cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Создать тест-план
-          </button>
-        </div>
-      </div>
-
-      {/* Linear Ultra-Dense Table View */}
-      <div className="bg-white dark:bg-[#0c101c] rounded-xl border border-slate-200/90 dark:border-slate-800/80 overflow-hidden shadow-xs transition-colors">
-        <table className="w-full text-left text-xs border-collapse">
-          <thead>
-            <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-[#0e1424] text-slate-500 dark:text-slate-400 uppercase tracking-wider font-semibold text-[11px]">
-              <th className="p-3 w-28 font-mono">Код / ID</th>
-              <th className="p-3">Название и область действия</th>
-              <th className="p-3 w-36">Релиз / Спринт</th>
-              <th className="p-3 w-36">Прогресс готовности</th>
-              <th className="p-3 w-24 text-center">Кейсов</th>
-              <th className="p-3 w-24 text-center">Запусков</th>
-              <th className="p-3 w-28">Статус</th>
-              <th className="p-3 w-32 text-right">Действия</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800/50">
-            {isLoading ? (
-              <tr>
-                <td colSpan={8} className="p-0">
-                  <TableSkeleton rows={6} />
-                </td>
-              </tr>
-            ) : filteredPlans.length === 0 ? (
-              <tr>
-                <td colSpan={8} className="p-12 text-center text-slate-400">
-                  <div className="flex flex-col items-center justify-center gap-2">
-                    <Layers className="w-8 h-8 text-slate-300 dark:text-slate-600" />
-                    <p className="font-medium text-slate-700 dark:text-slate-300">
-                      {search || statusFilter ? 'Тест-планы по заданным фильтрам не найдены' : 'В проекте пока нет тест-планов'}
-                    </p>
-                    <p className="text-xs text-slate-400 max-w-sm">
-                      Объединяйте тест-кейсы в структурированные регрессионные или спринтовые наборы для совместного запуска.
-                    </p>
-                    <button
-                      onClick={handleOpenModal}
-                      className="mt-2 flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-[#7700FF] to-[#FF4F12] text-white rounded-lg text-xs font-semibold shadow-rt hover:opacity-95 transition-opacity"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      Создать первый тест-план
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ) : (
-              filteredPlans.map((plan: any, idx: number) => {
-                const totalCases = plan._count?.testCases || 0;
-                const totalRuns = plan._count?.testRuns || 0;
-                const isSelected = selectedPlanId === plan.id;
-
-                // Estimate or format execution readiness
-                const progressPct = totalCases > 0 ? Math.min(100, Math.round((totalRuns > 0 ? 100 : 40))) : 0;
-
-                return (
-                  <tr
-                    key={plan.id}
-                    onClick={() => setSelectedPlanId(plan.id)}
-                    className={cn(
-                      'hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors group cursor-pointer',
-                      isSelected && 'bg-[#7700FF]/5 dark:bg-[#7700FF]/15 border-l-2 border-l-[#7700FF]',
-                    )}
-                  >
-                    {/* Key Badge */}
-                    <td className="p-3 font-mono font-medium">
-                      <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[11px] text-[#7700FF] dark:text-[#C084FC] font-semibold">
-                        {currentProject?.key || 'TP'}-PL{idx + 1}
-                      </span>
-                    </td>
-
-                    {/* Title & Description */}
-                    <td className="p-3">
-                      <div className="font-medium text-slate-900 dark:text-slate-100 group-hover:text-[#7700FF] dark:group-hover:text-[#C084FC] transition-colors flex items-center gap-2">
-                        <span>{plan.title}</span>
-                      </div>
-                      {plan.description && (
-                        <div className="text-[11px] text-slate-400 truncate max-w-md mt-0.5">
-                          {plan.description}
-                        </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2.5">
+                  <h2 className="text-base font-semibold text-slate-900 dark:text-white truncate">
+                    {selectedPlan?.title || 'Загрузка...'}
+                  </h2>
+                  {selectedPlan && (
+                    <select
+                      value={selectedPlan.status}
+                      onChange={(e) => updatePlanMutation.mutate({ status: e.target.value })}
+                      className={cn(
+                        'px-2 py-0.5 rounded-md text-[11px] font-medium border bg-transparent cursor-pointer focus:outline-none',
+                        PLAN_STATUS_META[selectedPlan.status]?.cls,
                       )}
-                    </td>
+                    >
+                      {Object.entries(PLAN_STATUS_META).map(([k, v]) => (
+                        <option key={k} value={k} className="bg-[#111318] text-slate-200">
+                          {v.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                <div className="flex items-center gap-3 text-[11px] text-slate-400 mt-0.5">
+                  {selectedPlan?.build && <span>Сборка: {selectedPlan.build}</span>}
+                  {selectedPlan?.productName && <span>Продукт: {selectedPlan.productName}</span>}
+                  {(selectedPlan?.startDate || selectedPlan?.endDate) && (
+                    <span className="flex items-center gap-1">
+                      <Calendar className="w-3 h-3" />
+                      {selectedPlan.startDate
+                        ? new Date(selectedPlan.startDate).toLocaleDateString('ru-RU')
+                        : '—'}{' '}
+                      –{' '}
+                      {selectedPlan.endDate
+                        ? new Date(selectedPlan.endDate).toLocaleDateString('ru-RU')
+                        : '—'}
+                    </span>
+                  )}
+                  <span>Точек: {planStats.total}</span>
+                </div>
+              </div>
+            </div>
 
-                    {/* Sprint / Release Pill */}
-                    <td className="p-3">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#7700FF]/10 text-[#7700FF] border border-[#7700FF]/25 dark:bg-[#7700FF]/20 dark:text-[#C084FC] dark:border-[#7700FF]/40">
-                        <Sparkles className="w-2.5 h-2.5" />
-                        Релиз 2.0
-                      </span>
-                    </td>
-
-                    {/* Progress Bar with Rostelecom Gradient */}
-                    <td className="p-3">
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between text-[10px] font-mono">
-                          <span className="text-slate-500 dark:text-slate-400">Готовность</span>
-                          <span className="font-semibold text-slate-700 dark:text-slate-300">{progressPct}%</span>
-                        </div>
-                        <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-gradient-to-r from-[#7700FF] to-[#FF4F12] rounded-full transition-all duration-300"
-                            style={{ width: `${progressPct}%` }}
-                          />
-                        </div>
-                      </div>
-                    </td>
-
-                    {/* Case Count */}
-                    <td className="p-3 text-center">
-                      <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
-                        {totalCases}
-                      </span>
-                    </td>
-
-                    {/* Runs Count */}
-                    <td className="p-3 text-center">
-                      <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
-                        {totalRuns}
-                      </span>
-                    </td>
-
-                    {/* Status Pill */}
-                    <td className="p-3">
-                      <span
-                        className={cn(
-                          'px-2 py-0.5 rounded-full text-[10px] font-semibold border',
-                          getStatusColor(plan.status || 'PLANNED'),
-                        )}
-                      >
-                        {getStatusLabel(plan.status || 'PLANNED')}
-                      </span>
-                    </td>
-
-                    {/* Quick Actions */}
-                    <td className="p-3 text-right" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          onClick={() => handleLaunchPlan(plan)}
-                          title="Быстрый запуск прогона"
-                          className="flex items-center gap-1 px-2.5 py-1 bg-gradient-to-r from-[#7700FF] to-[#FF4F12] text-white rounded-md text-[11px] font-semibold hover:opacity-95 shadow-xs transition-opacity cursor-pointer"
-                        >
-                          <Play className="w-3 h-3 fill-current" />
-                          <span>Запуск</span>
-                        </button>
-                        <button
-                          onClick={() => setSelectedPlanId(plan.id)}
-                          title="Открыть инспектор плана"
-                          className="p-1 rounded text-slate-400 hover:text-[#7700FF] hover:bg-slate-100 dark:hover:text-[#C084FC] dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                        >
-                          <ChevronRight className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Slide-over Inspector Drawer (Right Panel) */}
-      {selectedPlanId && (
-        <div className="fixed inset-0 z-50 overflow-hidden flex justify-end animate-in fade-in duration-150">
-          {/* Backdrop */}
-          <div
-            className="fixed inset-0 bg-black/40 dark:bg-black/60 backdrop-blur-2xs transition-opacity"
-            onClick={() => setSelectedPlanId(null)}
-          />
-
-          {/* Drawer Body */}
-          <div className="relative w-full max-w-xl bg-white dark:bg-[#0c101c] border-l border-slate-200 dark:border-slate-800 shadow-2xl h-full flex flex-col justify-between z-10 animate-in slide-in-from-right duration-200">
-            {/* Drawer Header */}
-            <div className="p-5 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/60 dark:bg-[#0e1424]">
-              <div className="flex items-center justify-between gap-3 mb-2">
-                <div className="flex items-center gap-2">
-                  <span className="px-2 py-0.5 rounded font-mono text-[10px] font-bold bg-[#7700FF]/15 text-[#7700FF] dark:bg-[#7700FF]/25 dark:text-[#C084FC] border border-[#7700FF]/30">
-                    РТК ТЕСТ-ПЛАН
-                  </span>
-                  <span
-                    className={cn(
-                      'px-2 py-0.5 rounded-full text-[10px] font-semibold border',
-                      getStatusColor(selectedPlan?.status || 'PLANNED'),
-                    )}
-                  >
-                    {getStatusLabel(selectedPlan?.status || 'PLANNED')}
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="w-40 hidden md:block">
+                <div className="flex justify-between text-[10px] text-slate-400 mb-1">
+                  <span>Прогресс</span>
+                  <span>
+                    {planStats.total > 0
+                      ? `${Math.round((planStats.passed / planStats.total) * 100)}%`
+                      : '0%'}
                   </span>
                 </div>
+                {renderProgressBar(planStats)}
+              </div>
+
+              <button
+                onClick={() =>
+                  launchRunMutation.mutate({
+                    suiteId: selectedSuiteId || undefined,
+                  })
+                }
+                disabled={planStats.total === 0 || launchRunMutation.isPending}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium disabled:opacity-50 transition-colors"
+              >
+                <Play className="w-3.5 h-3.5" />
+                {selectedSuiteId ? 'Запустить набор' : 'Запустить тест-план'}
+              </button>
+
+              <button
+                onClick={() => {
+                  if (confirm(`Удалить тест-план «${selectedPlan?.title}»?`)) {
+                    deletePlanMutation.mutate(selectedPlanId);
+                  }
+                }}
+                className="p-2 rounded-lg border border-slate-800 text-slate-400 hover:text-rose-400 hover:border-rose-500/30"
+                title="Удалить тест-план"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Workspace Tabs */}
+          <div className="flex items-center gap-1 mt-3 -mb-3.5">
+            {[
+              { id: 'suites' as const, label: 'Тестовые наборы', icon: Layers, count: planStats.total },
+              {
+                id: 'runs' as const,
+                label: 'Запуски',
+                icon: PlaySquare,
+                count: selectedPlan?.testRuns?.length || 0,
+              },
+              { id: 'analytics' as const, label: 'Сводка', icon: BarChart3 },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const active = workspaceTab === tab.id;
+              return (
                 <button
-                  onClick={() => setSelectedPlanId(null)}
-                  className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  key={tab.id}
+                  onClick={() => setWorkspaceTab(tab.id)}
+                  className={cn(
+                    'flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border-b-2 transition-colors',
+                    active
+                      ? 'border-indigo-500 text-indigo-400'
+                      : 'border-transparent text-slate-400 hover:text-slate-200',
+                  )}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {tab.label}
+                  {tab.count !== undefined && (
+                    <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-slate-800 text-slate-300">
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Tab Content */}
+        {isLoadingDetail ? (
+          <div className="p-6">
+            <TableSkeleton />
+          </div>
+        ) : workspaceTab === 'suites' ? (
+          <div className="flex-1 flex overflow-hidden">
+            {/* Left Suites Sidebar */}
+            <div className="w-64 border-r border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#111318] flex flex-col shrink-0">
+              <div className="px-3 py-2.5 border-b border-slate-800/80 flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Наборы ({suites.length})
+                </span>
+                <button
+                  onClick={() => setIsAddingSuite(true)}
+                  className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-indigo-400"
+                  title="Создать набор"
+                >
+                  <FolderPlus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
+                <button
+                  onClick={() => {
+                    setSelectedSuiteId(null);
+                    setSelectedPointIds([]);
+                  }}
+                  className={cn(
+                    'w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs transition-colors',
+                    selectedSuiteId === null
+                      ? 'bg-indigo-600/15 text-indigo-400 font-medium'
+                      : 'text-slate-300 hover:bg-slate-800/60',
+                  )}
+                >
+                  <span className="flex items-center gap-2 truncate">
+                    <Layers className="w-3.5 h-3.5 shrink-0" />
+                    Все точки
+                  </span>
+                  <span className="text-[10px] text-slate-500">{allPoints.length}</span>
+                </button>
+
+                {suites.map((s: any) => {
+                  const count = allPoints.filter((p: any) => p.testPlanSuiteId === s.id).length;
+                  const isSelected = selectedSuiteId === s.id;
+                  return (
+                    <div
+                      key={s.id}
+                      className={cn(
+                        'group flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer',
+                        isSelected
+                          ? 'bg-indigo-600/15 text-indigo-400 font-medium'
+                          : 'text-slate-300 hover:bg-slate-800/60',
+                      )}
+                      onClick={() => {
+                        setSelectedSuiteId(s.id);
+                        setSelectedPointIds([]);
+                      }}
+                    >
+                      {editingSuiteId === s.id ? (
+                        <input
+                          autoFocus
+                          value={editingSuiteName}
+                          onChange={(e) => setEditingSuiteName(e.target.value)}
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && editingSuiteName.trim()) {
+                              updateSuiteMutation.mutate({
+                                suiteId: s.id,
+                                name: editingSuiteName.trim(),
+                              });
+                            } else if (e.key === 'Escape') {
+                              setEditingSuiteId(null);
+                            }
+                          }}
+                          onBlur={() => setEditingSuiteId(null)}
+                          className="w-full px-1.5 py-0.5 rounded bg-[#0b0e14] border border-indigo-500 text-xs text-white focus:outline-none"
+                        />
+                      ) : (
+                        <>
+                          <span className="flex items-center gap-2 truncate">
+                            <Folder className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                            <span className="truncate">{s.name}</span>
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className="text-[10px] text-slate-500 group-hover:hidden">
+                              {count}
+                            </span>
+                            <div className="hidden group-hover:flex items-center gap-0.5">
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditingSuiteId(s.id);
+                                  setEditingSuiteName(s.name);
+                                }}
+                                className="p-0.5 hover:text-white"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                              </button>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (confirm(`Удалить набор «${s.name}» и все его точки?`)) {
+                                    deleteSuiteMutation.mutate(s.id);
+                                  }
+                                }}
+                                className="p-0.5 hover:text-rose-400"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {isAddingSuite && (
+                  <div className="p-1.5">
+                    <input
+                      autoFocus
+                      value={newSuiteName}
+                      onChange={(e) => setNewSuiteName(e.target.value)}
+                      placeholder="Название набора..."
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && newSuiteName.trim()) {
+                          createSuiteMutation.mutate(newSuiteName.trim());
+                        } else if (e.key === 'Escape') {
+                          setIsAddingSuite(false);
+                          setNewSuiteName('');
+                        }
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-[#0b0e14] border border-indigo-500 text-xs text-white focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Right Test Points Table */}
+            <div className="flex-1 flex flex-col overflow-hidden">
+              {/* Points Toolbar */}
+              <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800/80 bg-white/50 dark:bg-[#0f1219] flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      value={pointSearch}
+                      onChange={(e) => setPointSearch(e.target.value)}
+                      placeholder="Поиск по ID или названию..."
+                      className="pl-8 pr-3 py-1.5 rounded-lg bg-[#111318] border border-slate-800 text-xs text-slate-200 w-56 focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+
+                  <select
+                    value={pointStatusFilter}
+                    onChange={(e) => setPointStatusFilter(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#111318] border border-slate-800 text-xs text-slate-300 focus:outline-none"
+                  >
+                    <option value="">Все статусы</option>
+                    {Object.entries(POINT_STATUS_META).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  {configurations.length > 0 && (
+                    <select
+                      value={pointConfigFilter}
+                      onChange={(e) => setPointConfigFilter(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#111318] border border-slate-800 text-xs text-slate-300 focus:outline-none"
+                    >
+                      <option value="">Все конфигурации</option>
+                      {configurations.map((c: any) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {selectedPointIds.length > 0 && (
+                    <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/10 border border-indigo-500/30">
+                      <span className="text-[11px] text-indigo-300 font-medium">
+                        Выбрано: {selectedPointIds.length}
+                      </span>
+                      <select
+                        defaultValue=""
+                        onChange={(e) => {
+                          if (e.target.value !== '') {
+                            bulkUpdatePointsMutation.mutate({
+                              pointIds: selectedPointIds,
+                              assigneeId: e.target.value === 'UNASSIGN' ? null : e.target.value,
+                            });
+                            e.target.value = '';
+                          }
+                        }}
+                        className="px-2 py-0.5 rounded bg-[#111318] border border-slate-700 text-[11px] text-slate-200"
+                      >
+                        <option value="" disabled>
+                          Назначить...
+                        </option>
+                        <option value="UNASSIGN">Снять исполнителя</option>
+                        {members.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        defaultValue=""
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            bulkUpdatePointsMutation.mutate({
+                              pointIds: selectedPointIds,
+                              status: e.target.value,
+                            });
+                            e.target.value = '';
+                          }
+                        }}
+                        className="px-2 py-0.5 rounded bg-[#111318] border border-slate-700 text-[11px] text-slate-200"
+                      >
+                        <option value="" disabled>
+                          Статус...
+                        </option>
+                        {Object.entries(POINT_STATUS_META).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v.label}
+                          </option>
+                        ))}
+                      </select>
+
+                      <button
+                        onClick={() => launchRunMutation.mutate({ pointIds: selectedPointIds })}
+                        className="px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-medium"
+                      >
+                        Запустить
+                      </button>
+
+                      <button
+                        onClick={() => bulkDeletePointsMutation.mutate(selectedPointIds)}
+                        className="p-1 text-rose-400 hover:text-rose-300"
+                        title="Удалить выбранные"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+
+                  <button
+                    onClick={() => {
+                      const defaultCfg = configurations.find((c: any) => c.isDefault);
+                      setAddTestsConfigIds(defaultCfg ? [defaultCfg.id] : []);
+                      setIsAddTestsOpen(true);
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Добавить тесты
+                  </button>
+                </div>
+              </div>
+
+              {/* Points Table */}
+              <div className="flex-1 overflow-auto">
+                {filteredPoints.length === 0 ? (
+                  <div className="p-12 text-center">
+                    <Layers className="w-8 h-8 text-slate-500 mx-auto mb-2" />
+                    <div className="text-sm font-medium text-slate-300">
+                      Точек тестирования пока нет
+                    </div>
+                    <p className="text-xs text-slate-500 mt-1 mb-4">
+                      Добавьте тест-кейсы и выберите конфигурации, чтобы сформировать точки тестирования.
+                    </p>
+                    <button
+                      onClick={() => setIsAddTestsOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Добавить тесты
+                    </button>
+                  </div>
+                ) : (
+                  <table className="w-full text-left border-collapse">
+                    <thead className="sticky top-0 bg-[#111318] border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400 z-10">
+                      <tr>
+                        <th className="py-2.5 px-3 w-9">
+                          <input
+                            type="checkbox"
+                            checked={
+                              filteredPoints.length > 0 &&
+                              selectedPointIds.length === filteredPoints.length
+                            }
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedPointIds(filteredPoints.map((p: any) => p.id));
+                              } else {
+                                setSelectedPointIds([]);
+                              }
+                            }}
+                            className="rounded border-slate-700 bg-slate-900 text-indigo-600"
+                          />
+                        </th>
+                        <th className="py-2.5 px-3 w-24">ID</th>
+                        <th className="py-2.5 px-3">Название</th>
+                        <th className="py-2.5 px-3 w-44">Конфигурация</th>
+                        <th className="py-2.5 px-3 w-28">Приоритет</th>
+                        <th className="py-2.5 px-3 w-44">Исполнитель</th>
+                        <th className="py-2.5 px-3 w-36">Статус</th>
+                        <th className="py-2.5 px-3 w-16 text-right">Запуск</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60 text-xs">
+                      {filteredPoints.map((pt: any) => {
+                        const tc = pt.testCase;
+                        const checked = selectedPointIds.includes(pt.id);
+                        const stMeta = POINT_STATUS_META[pt.status] || POINT_STATUS_META.NOT_STARTED;
+                        return (
+                          <tr
+                            key={pt.id}
+                            className={cn(
+                              'hover:bg-slate-800/30 transition-colors',
+                              checked && 'bg-indigo-500/5',
+                            )}
+                          >
+                            <td className="py-2.5 px-3">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedPointIds([...selectedPointIds, pt.id]);
+                                  } else {
+                                    setSelectedPointIds(
+                                      selectedPointIds.filter((id) => id !== pt.id),
+                                    );
+                                  }
+                                }}
+                                className="rounded border-slate-700 bg-slate-900 text-indigo-600"
+                              />
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-slate-400">
+                              {tc?.numericId || '—'}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="flex items-center gap-2">
+                                {tc?.workItemType === 'CHECKLIST' ? (
+                                  <ListChecks className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                ) : (
+                                  <FileText className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                                )}
+                                <span className="text-slate-200 font-medium truncate max-w-md">
+                                  {tc?.title}
+                                </span>
+                                {tc?.isAutomated && (
+                                  <Bot className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              {pt.configuration ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] bg-slate-800 text-slate-300 border border-slate-700">
+                                  <SlidersHorizontal className="w-2.5 h-2.5 text-indigo-400" />
+                                  {pt.configuration.name}
+                                </span>
+                              ) : (
+                                <span className="text-slate-500 text-[11px]">По умолчанию</span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <span
+                                className={cn(
+                                  'px-2 py-0.5 rounded text-[10px] font-medium border',
+                                  getPriorityColor(tc?.priority),
+                                )}
+                              >
+                                {getPriorityLabel(tc?.priority)}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <select
+                                value={pt.assigneeId || ''}
+                                onChange={(e) =>
+                                  bulkUpdatePointsMutation.mutate({
+                                    pointIds: [pt.id],
+                                    assigneeId: e.target.value || null,
+                                  })
+                                }
+                                className="w-full px-2 py-1 rounded bg-[#111318] border border-slate-800 text-[11px] text-slate-300 focus:outline-none focus:border-indigo-500"
+                              >
+                                <option value="">Не назначен</option>
+                                {members.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <select
+                                value={pt.status}
+                                onChange={(e) =>
+                                  bulkUpdatePointsMutation.mutate({
+                                    pointIds: [pt.id],
+                                    status: e.target.value,
+                                  })
+                                }
+                                className={cn(
+                                  'px-2 py-1 rounded-md text-[11px] font-medium border bg-[#111318] focus:outline-none cursor-pointer',
+                                  stMeta.cls,
+                                )}
+                              >
+                                {Object.entries(POINT_STATUS_META).map(([k, v]) => (
+                                  <option key={k} value={k} className="bg-[#111318] text-slate-200">
+                                    {v.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="py-2.5 px-3 text-right">
+                              <button
+                                onClick={() => launchRunMutation.mutate({ pointIds: [pt.id] })}
+                                className="p-1.5 rounded hover:bg-indigo-600/20 text-indigo-400"
+                                title="Запустить точку"
+                              >
+                                <Play className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : workspaceTab === 'runs' ? (
+          <div className="flex-1 overflow-y-auto p-6">
+            {(selectedPlan?.testRuns || []).length === 0 ? (
+              <div className="border border-dashed border-slate-800 rounded-xl p-12 text-center">
+                <PlaySquare className="w-8 h-8 text-slate-500 mx-auto mb-2" />
+                <div className="text-sm font-medium text-slate-300">Запусков пока нет</div>
+                <p className="text-xs text-slate-500 mt-1">
+                  Нажмите «Запустить тест-план», чтобы создать первый прогон.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {selectedPlan.testRuns.map((run: any) => {
+                  const total = run.testResults?.length || 0;
+                  const passed =
+                    run.testResults?.filter((r: any) => r.status === 'PASSED').length || 0;
+                  return (
+                    <div
+                      key={run.id}
+                      className="p-4 rounded-xl border border-slate-800 bg-[#111318] flex items-center justify-between gap-4"
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-medium text-white">{run.title}</span>
+                          {run.configuration && (
+                            <span className="px-2 py-0.5 rounded text-[10px] bg-slate-800 text-slate-300 border border-slate-700">
+                              {run.configuration.name}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-400 mt-1 flex items-center gap-3">
+                          <span>Окружение: {run.environment || 'Default'}</span>
+                          <span>
+                            Пройдено: {passed} / {total}
+                          </span>
+                          <span>{new Date(run.createdAt).toLocaleString('ru-RU')}</span>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => setActiveTestRunId(run.id)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200"
+                      >
+                        Открыть прогон
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          /* Analytics Tab */
+          <div className="flex-1 overflow-y-auto p-6 space-y-6">
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+              {[
+                { label: 'Всего точек', val: planStats.total, cls: 'text-white' },
+                { label: 'Пройдено', val: planStats.passed, cls: 'text-emerald-400' },
+                { label: 'Провалено', val: planStats.failed, cls: 'text-rose-400' },
+                { label: 'Заблокировано', val: planStats.blocked, cls: 'text-amber-400' },
+                { label: 'Не запущено', val: planStats.notStarted, cls: 'text-slate-400' },
+              ].map((card) => (
+                <div
+                  key={card.label}
+                  className="p-4 rounded-xl border border-slate-800 bg-[#111318]"
+                >
+                  <div className="text-xs text-slate-400">{card.label}</div>
+                  <div className={cn('text-2xl font-bold mt-1', card.cls)}>{card.val}</div>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* By Configuration */}
+              <div className="p-4 rounded-xl border border-slate-800 bg-[#111318]">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">
+                  По конфигурациям
+                </h4>
+                <div className="space-y-2.5">
+                  {Array.from(
+                    new Set(
+                      allPoints.map((p: any) => p.configuration?.name || 'По умолчанию'),
+                    ),
+                  ).map((cfgName: any) => {
+                    const pts = allPoints.filter(
+                      (p: any) => (p.configuration?.name || 'По умолчанию') === cfgName,
+                    );
+                    const passed = pts.filter((p: any) => p.status === 'PASSED').length;
+                    return (
+                      <div key={cfgName} className="text-xs">
+                        <div className="flex justify-between text-slate-300 mb-1">
+                          <span>{cfgName}</span>
+                          <span>
+                            {passed} / {pts.length}
+                          </span>
+                        </div>
+                        {renderProgressBar({
+                          total: pts.length,
+                          passed,
+                          failed: pts.filter((p: any) => p.status === 'FAILED').length,
+                          blocked: pts.filter((p: any) => p.status === 'BLOCKED').length,
+                          skipped: pts.filter((p: any) => p.status === 'SKIPPED').length,
+                          notStarted: pts.filter((p: any) => p.status === 'NOT_STARTED').length,
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* By Assignee */}
+              <div className="p-4 rounded-xl border border-slate-800 bg-[#111318]">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">
+                  По исполнителям
+                </h4>
+                <div className="space-y-2.5">
+                  {Array.from(
+                    new Set(allPoints.map((p: any) => p.assignee?.name || 'Не назначен')),
+                  ).map((userName: any) => {
+                    const pts = allPoints.filter(
+                      (p: any) => (p.assignee?.name || 'Не назначен') === userName,
+                    );
+                    const passed = pts.filter((p: any) => p.status === 'PASSED').length;
+                    return (
+                      <div key={userName} className="text-xs">
+                        <div className="flex justify-between text-slate-300 mb-1">
+                          <span className="flex items-center gap-1.5">
+                            <User className="w-3 h-3 text-slate-400" />
+                            {userName}
+                          </span>
+                          <span>
+                            {passed} / {pts.length}
+                          </span>
+                        </div>
+                        {renderProgressBar({
+                          total: pts.length,
+                          passed,
+                          failed: pts.filter((p: any) => p.status === 'FAILED').length,
+                          blocked: pts.filter((p: any) => p.status === 'BLOCKED').length,
+                          skipped: pts.filter((p: any) => p.status === 'SKIPPED').length,
+                          notStarted: pts.filter((p: any) => p.status === 'NOT_STARTED').length,
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Add Tests to Suite Modal */}
+        {isAddTestsOpen && (
+          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="w-full max-w-3xl rounded-xl border border-slate-800 bg-[#111318] shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+              <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-white">
+                  Добавить тесты в набор
+                </h3>
+                <button
+                  onClick={() => setIsAddTestsOpen(false)}
+                  className="p-1 rounded hover:bg-slate-800 text-slate-400"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
-                {selectedPlan?.title || 'Загрузка тест-плана...'}
-              </h3>
-              {selectedPlan?.description && (
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  {selectedPlan.description}
-                </p>
-              )}
-            </div>
-
-            {/* Drawer Scrollable Content */}
-            <div className="flex-1 overflow-y-auto p-5 space-y-5">
-              {isLoadingDetail ? (
-                <div className="space-y-4">
-                  <div className="h-20 bg-slate-100 dark:bg-slate-800 rounded-xl animate-pulse" />
-                  <div className="h-40 bg-slate-100 dark:bg-slate-800 rounded-xl animate-pulse" />
-                </div>
-              ) : (
-                <>
-                  {/* KPI Summary Grid */}
-                  <div className="grid grid-cols-3 gap-2.5">
-                    <div className="p-3 bg-slate-50 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-xl space-y-1">
-                      <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400 block">
-                        Тест-кейсов
-                      </span>
-                      <span className="text-base font-bold text-slate-900 dark:text-white font-mono">
-                        {selectedPlan?.testCases?.length || 0}
-                      </span>
-                    </div>
-
-                    <div className="p-3 bg-slate-50 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-xl space-y-1">
-                      <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400 block">
-                        Тест-сьютов
-                      </span>
-                      <span className="text-base font-bold text-slate-900 dark:text-white font-mono">
-                        {Object.keys(planSuitesMap).length}
-                      </span>
-                    </div>
-
-                    <div className="p-3 bg-slate-50 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-xl space-y-1">
-                      <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400 block">
-                        Запусков
-                      </span>
-                      <span className="text-base font-bold text-slate-900 dark:text-white font-mono">
-                        {selectedPlan?.testRuns?.length || 0}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Fast Launch Control Box */}
-                  <div className="p-4 rounded-xl bg-gradient-to-r from-[#7700FF]/10 via-[#FF4F12]/5 to-transparent border border-[#7700FF]/30 dark:border-[#7700FF]/40 space-y-3 shadow-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                        <Play className="w-3.5 h-3.5 text-[#FF4F12] fill-current" />
-                        Быстрый запуск прогона (РТК CI/CD)
-                      </span>
-                      <span className="text-[10px] text-slate-400">Готов к запуску</span>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <select
-                        value={launchEnv}
-                        onChange={(e) => setLaunchEnv(e.target.value)}
-                        className="px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#7700FF]"
-                      >
-                        <option value="staging">Среда: Staging</option>
-                        <option value="production">Среда: Production</option>
-                        <option value="qa-env-1">Среда: QA-Env 1</option>
-                        <option value="dev">Среда: Development</option>
-                      </select>
-
-                      <button
-                        onClick={() => handleLaunchPlan(selectedPlan)}
-                        disabled={isLaunching || (selectedPlan?.testCases?.length || 0) === 0}
-                        className="flex-1 flex items-center justify-center gap-1.5 px-4 py-1.5 bg-gradient-to-r from-[#7700FF] to-[#FF4F12] text-white rounded-lg text-xs font-semibold shadow-rt hover:opacity-95 disabled:opacity-40 transition-all cursor-pointer"
-                      >
-                        <Play className="w-3.5 h-3.5 fill-current" />
-                        <span>{isLaunching ? 'Создание запуска...' : 'Запустить тестирование'}</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Test Suites Breakdown */}
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-slate-200">
-                      <span className="flex items-center gap-1.5">
-                        <Folder className="w-3.5 h-3.5 text-[#7700FF]" />
-                        Включенные тест-сьюты ({Object.keys(planSuitesMap).length})
-                      </span>
-                    </div>
-
-                    <div className="space-y-2">
-                      {Object.keys(planSuitesMap).length === 0 ? (
-                        <div className="text-xs text-slate-400 italic p-3 bg-slate-50 dark:bg-slate-900 rounded-lg">
-                          В этот тест-план пока не добавлены кейсы.
-                        </div>
-                      ) : (
-                        Object.entries(planSuitesMap).map(([suiteName, count]) => {
-                          const pct = Math.round((count / (selectedPlan?.testCases?.length || 1)) * 100);
-                          return (
-                            <div
-                              key={suiteName}
-                              className="p-3 bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 rounded-lg space-y-1.5"
-                            >
-                              <div className="flex items-center justify-between text-xs">
-                                <span className="font-medium text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                                  <Folder className="w-3 h-3 text-[#FF4F12]" />
-                                  {suiteName}
-                                </span>
-                                <span className="font-mono text-slate-500 dark:text-slate-400 text-[11px]">
-                                  {count} кейсов ({pct}%)
-                                </span>
-                              </div>
-                              <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
-                                <div
-                                  className="h-full bg-gradient-to-r from-[#7700FF] to-[#FF4F12] rounded-full"
-                                  style={{ width: `${pct}%` }}
-                                />
-                              </div>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Included Test Cases List */}
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-slate-200">
-                      <span className="flex items-center gap-1.5">
-                        <ListChecks className="w-3.5 h-3.5 text-indigo-500" />
-                        Тест-кейсы ({selectedPlan?.testCases?.length || 0})
-                      </span>
-                    </div>
-
-                    <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1 border border-slate-200/80 dark:border-slate-800 rounded-xl p-2 bg-slate-50/50 dark:bg-slate-900/40">
-                      {selectedPlan?.testCases?.map((tc: any, i: number) => (
-                        <div
-                          key={tc.id}
-                          className="flex items-center justify-between p-2 rounded-lg bg-white dark:bg-[#0c101c] border border-slate-200/70 dark:border-slate-800/80 text-xs"
-                        >
-                          <div className="flex items-center gap-2 overflow-hidden">
-                            <span className="font-mono text-[10px] text-slate-400 font-semibold shrink-0">
-                              #{i + 1}
-                            </span>
-                            <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
-                              {tc.title}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            {tc.isAutomated ? (
-                              <span className="px-1.5 py-0.2 rounded text-[10px] font-medium bg-cyan-50 text-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-400 border border-cyan-200 dark:border-cyan-800 flex items-center gap-1">
-                                <Bot className="w-2.5 h-2.5" />
-                                Авто
-                              </span>
-                            ) : (
-                              <span className="px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400">
-                                Ручной
-                              </span>
-                            )}
-                            <span
-                              className={cn(
-                                'px-1.5 py-0.2 rounded-full text-[9px] font-semibold uppercase border',
-                                getPriorityColor(tc.priority),
-                              )}
-                            >
-                              {getPriorityLabel(tc.priority)}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Previous Test Runs History */}
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-slate-200">
-                      <span className="flex items-center gap-1.5">
-                        <Clock className="w-3.5 h-3.5 text-slate-400" />
-                        История тестовых прогонов ({selectedPlan?.testRuns?.length || 0})
-                      </span>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      {selectedPlan?.testRuns?.length === 0 ? (
-                        <div className="text-xs text-slate-400 italic p-3 bg-slate-50 dark:bg-slate-900 rounded-lg">
-                          Этот тест-план ещё ни разу не запускался. Нажмите «Запустить тестирование» выше.
-                        </div>
-                      ) : (
-                        selectedPlan?.testRuns?.slice(0, 5).map((run: any) => (
-                          <div
-                            key={run.id}
-                            onClick={() => setActiveTestRunId(run.id)}
-                            className="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 hover:border-[#7700FF]/50 transition-colors cursor-pointer group"
-                          >
-                            <div className="space-y-0.5">
-                              <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 group-hover:text-[#7700FF] dark:group-hover:text-[#C084FC] transition-colors">
-                                {run.title}
-                              </div>
-                              <div className="text-[10px] text-slate-400 flex items-center gap-2 font-mono">
-                                <span>Среда: {run.environment || 'Default'}</span>
-                                <span>•</span>
-                                <span>{new Date(run.createdAt).toLocaleDateString()}</span>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1 text-[11px] font-medium text-[#7700FF] dark:text-[#C084FC]">
-                              <span>Перейти</span>
-                              <ChevronRight className="w-3.5 h-3.5" />
-                            </div>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-
-            {/* Drawer Footer */}
-            <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0e1424] flex items-center justify-between text-xs">
-              <button
-                onClick={() => copyToClipboard(selectedPlan?.id || '', selectedPlan?.id || '')}
-                className="flex items-center gap-1.5 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 transition-colors"
-              >
-                {copiedId === selectedPlan?.id ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copiedId === selectedPlan?.id ? 'ID скопирован' : 'Копировать ID плана'}</span>
-              </button>
-
-              <button
-                onClick={() => setSelectedPlanId(null)}
-                className="px-3 py-1.5 text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-              >
-                Закрыть инспектор
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Create Test Plan with Rostelecom Corporate Style */}
-      {isCreating && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 dark:bg-black/80 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-[#0c101c] border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-2xl p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-[#7700FF] to-[#FF4F12] flex items-center justify-center text-white shadow-xs">
-                  <Layers className="w-3.5 h-3.5" />
-                </div>
+              <div className="p-5 overflow-y-auto space-y-4 flex-1">
+                {/* Configurations selection */}
                 <div>
-                  <h3 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
-                    Новый тест-план
-                  </h3>
-                  <span className="text-[10px] text-slate-400">Ростелеком TMS Регресс-Менеджер</span>
+                  <label className="block text-xs font-medium text-slate-400 mb-1.5">
+                    Конфигурации (для каждого выбранного теста создадутся точки по конфигурациям)
+                  </label>
+                  {configurations.length === 0 ? (
+                    <div className="text-xs text-slate-500">
+                      Конфигурации не созданы — будет использована конфигурация по умолчанию.
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {configurations.map((cfg: any) => {
+                        const active = addTestsConfigIds.includes(cfg.id);
+                        return (
+                          <button
+                            key={cfg.id}
+                            type="button"
+                            onClick={() =>
+                              setAddTestsConfigIds(
+                                active
+                                  ? addTestsConfigIds.filter((id) => id !== cfg.id)
+                                  : [...addTestsConfigIds, cfg.id],
+                              )
+                            }
+                            className={cn(
+                              'px-2.5 py-1 rounded-lg text-xs border transition-colors',
+                              active
+                                ? 'bg-indigo-600/20 border-indigo-500 text-indigo-300'
+                                : 'bg-[#0b0e14] border-slate-800 text-slate-400 hover:text-slate-200',
+                            )}
+                          >
+                            {cfg.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Optional Assignee */}
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Исполнитель (необязательно)
+                  </label>
+                  <select
+                    value={addTestsAssigneeId}
+                    onChange={(e) => setAddTestsAssigneeId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-[#0b0e14] border border-slate-800 text-xs text-slate-200"
+                  >
+                    <option value="">Не назначен</option>
+                    {members.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Test Cases Picker */}
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="text-xs font-medium text-slate-400">
+                      Тест-кейсы ({addTestsCaseIds.length} выбрано)
+                    </label>
+                    <input
+                      value={addTestsSearch}
+                      onChange={(e) => setAddTestsSearch(e.target.value)}
+                      placeholder="Поиск тест-кейсов..."
+                      className="px-2.5 py-1 rounded-lg bg-[#0b0e14] border border-slate-800 text-xs text-slate-200 w-56"
+                    />
+                  </div>
+                  <div className="border border-slate-800 rounded-lg max-h-64 overflow-y-auto divide-y divide-slate-800/60 bg-[#0b0e14]">
+                    {testCases
+                      .filter(
+                        (tc: any) =>
+                          !addTestsSearch.trim() ||
+                          tc.title.toLowerCase().includes(addTestsSearch.toLowerCase()) ||
+                          String(tc.numericId || '').includes(addTestsSearch),
+                      )
+                      .map((tc: any) => {
+                        const checked = addTestsCaseIds.includes(tc.id);
+                        return (
+                          <label
+                            key={tc.id}
+                            className="flex items-center gap-2.5 px-3 py-2 hover:bg-slate-800/40 cursor-pointer text-xs"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setAddTestsCaseIds([...addTestsCaseIds, tc.id]);
+                                } else {
+                                  setAddTestsCaseIds(
+                                    addTestsCaseIds.filter((id) => id !== tc.id),
+                                  );
+                                }
+                              }}
+                              className="rounded border-slate-700 bg-slate-900 text-indigo-600"
+                            />
+                            <span className="font-mono text-slate-500 w-16 shrink-0">
+                              {tc.numericId}
+                            </span>
+                            <span className="text-slate-200 truncate flex-1">{tc.title}</span>
+                          </label>
+                        );
+                      })}
+                  </div>
                 </div>
               </div>
+
+              <div className="px-5 py-3 border-t border-slate-800 flex justify-end gap-2">
+                <button
+                  onClick={() => setIsAddTestsOpen(false)}
+                  className="px-3.5 py-1.5 rounded-lg border border-slate-700 text-xs text-slate-300"
+                >
+                  Отмена
+                </button>
+                <button
+                  onClick={() => addPointsMutation.mutate()}
+                  disabled={addTestsCaseIds.length === 0 || addPointsMutation.isPending}
+                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium disabled:opacity-50"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  Добавить ({addTestsCaseIds.length * Math.max(1, addTestsConfigIds.length)} точек)
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ============================================================================
+  // LIST VIEW (All Test Plans)
+  // ============================================================================
+  return (
+    <div className="flex-1 flex flex-col h-full bg-slate-50 dark:bg-[#0b0e14] overflow-hidden">
+      {/* Toolbar */}
+      <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#111318] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Поиск тест-планов..."
+              className="pl-8 pr-3 py-1.5 rounded-lg bg-slate-50 dark:bg-[#0b0e14] border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white w-64 focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-[#0b0e14] border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 focus:outline-none"
+          >
+            <option value="">Все статусы</option>
+            {Object.entries(PLAN_STATUS_META).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <button
+          onClick={() => setIsCreating(true)}
+          className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-colors shadow-sm"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          Создать тест-план
+        </button>
+      </div>
+
+      {/* Plans List */}
+      <div className="flex-1 overflow-y-auto p-6">
+        {isLoading ? (
+          <TableSkeleton />
+        ) : filteredPlans.length === 0 ? (
+          <div className="border border-dashed border-slate-300 dark:border-slate-800 rounded-xl p-12 text-center bg-white/50 dark:bg-[#111318]/50">
+            <Layers className="w-8 h-8 text-slate-400 mx-auto mb-3" />
+            <div className="text-sm font-medium text-slate-700 dark:text-slate-200">
+              Тест-планов пока нет
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 mb-4">
+              Создайте тест-план, добавьте наборы и конфигурации для планирования релиза.
+            </p>
+            <button
+              onClick={() => setIsCreating(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Создать первый тест-план
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {filteredPlans.map((plan: any) => {
+              const st = PLAN_STATUS_META[plan.status] || PLAN_STATUS_META.PLANNED;
+              const stats = plan.stats || {
+                total: 0,
+                passed: 0,
+                failed: 0,
+                blocked: 0,
+                skipped: 0,
+                notStarted: 0,
+              };
+              return (
+                <div
+                  key={plan.id}
+                  onClick={() => {
+                    setSelectedPlanId(plan.id);
+                    setSelectedSuiteId(null);
+                    setWorkspaceTab('suites');
+                  }}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111318] p-4 cursor-pointer hover:border-indigo-500/50 transition-all flex flex-col justify-between gap-3"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="text-sm font-semibold text-slate-900 dark:text-white line-clamp-1">
+                        {plan.title}
+                      </h3>
+                      <span
+                        className={cn(
+                          'px-2 py-0.5 rounded text-[10px] font-medium border shrink-0',
+                          st.cls,
+                        )}
+                      >
+                        {st.label}
+                      </span>
+                    </div>
+                    {plan.description && (
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">
+                        {plan.description}
+                      </p>
+                    )}
+                    {(plan.build || plan.productName) && (
+                      <div className="flex items-center gap-2 mt-2 text-[11px] text-slate-400">
+                        {plan.build && (
+                          <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                            {plan.build}
+                          </span>
+                        )}
+                        {plan.productName && <span>{plan.productName}</span>}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-2 pt-2 border-t border-slate-800/60">
+                    <div className="flex items-center justify-between text-[11px] text-slate-400">
+                      <span>
+                        Наборов: {plan._count?.suites ?? 0} · Точек: {stats.total}
+                      </span>
+                      <span>Запусков: {plan._count?.testRuns ?? 0}</span>
+                    </div>
+                    {renderProgressBar(stats)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Create Test Plan Modal */}
+      {isCreating && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl rounded-xl border border-slate-800 bg-[#111318] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-white">Новый тест-план</h3>
               <button
                 onClick={() => setIsCreating(false)}
-                className="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                className="p-1 rounded hover:bg-slate-800 text-slate-400"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {planError && (
-              <div className="p-2.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/30 dark:border-rose-800 dark:text-rose-400 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{planError}</span>
-              </div>
-            )}
-
-            <div className="space-y-3">
+            <div className="p-5 overflow-y-auto space-y-4 flex-1">
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                  Название тест-плана <span className="text-rose-500">*</span>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Название *
                 </label>
                 <input
-                  type="text"
-                  required
-                  placeholder="например, Регрессионное тестирование Релиза 2.4 - РТК Core"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#7700FF] transition-colors"
+                  placeholder="Например: Регресс релиза 2.4"
+                  className="w-full px-3 py-2 rounded-lg bg-[#0b0e14] border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
                 />
               </div>
 
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Сборка (Build)
+                  </label>
+                  <input
+                    value={build}
+                    onChange={(e) => setBuild(e.target.value)}
+                    placeholder="v2.4.0-rc1"
+                    className="w-full px-3 py-2 rounded-lg bg-[#0b0e14] border border-slate-800 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Продукт
+                  </label>
+                  <input
+                    value={productName}
+                    onChange={(e) => setProductName(e.target.value)}
+                    placeholder="Web Portal"
+                    className="w-full px-3 py-2 rounded-lg bg-[#0b0e14] border border-slate-800 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Дата начала
+                  </label>
+                  <input
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => setStartDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-[#0b0e14] border border-slate-800 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Дата окончания
+                  </label>
+                  <input
+                    type="date"
+                    value={endDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-[#0b0e14] border border-slate-800 text-xs text-white"
+                  />
+                </div>
+              </div>
+
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                  Описание и скоуп тестирования
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Описание
                 </label>
                 <textarea
                   rows={2}
-                  placeholder="Цели тестирования, модули и критерии завершения..."
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#7700FF] resize-none transition-colors"
+                  placeholder="Цели и область тестирования..."
+                  className="w-full px-3 py-2 rounded-lg bg-[#0b0e14] border border-slate-800 text-xs text-white"
                 />
               </div>
 
-              {/* Case Picker with Search */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  <span>Выбрать тест-кейсы ({selectedCaseIds.length} из {testCases.length})</span>
-                  {testCases.length > 0 && (
-                    <div className="flex items-center gap-2 text-[11px]">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedCaseIds(testCases.map((c: any) => c.id))}
-                        className="text-[#7700FF] dark:text-[#C084FC] hover:underline"
-                      >
-                        Выбрать все
-                      </button>
-                      <span>•</span>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedCaseIds([])}
-                        className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:underline"
-                      >
-                        Снять все
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                <div className="max-h-48 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg p-2 space-y-1 bg-slate-50 dark:bg-slate-900/60 divide-y divide-slate-100 dark:divide-slate-800/40">
-                  {testCases.length === 0 ? (
-                    <div className="p-4 text-center text-xs text-slate-400">
-                      В этом проекте ещё нет тест-кейсов. Создайте кейсы перед формированием плана.
-                    </div>
-                  ) : (
-                    testCases.map((tc: any) => {
-                      const isChecked = selectedCaseIds.includes(tc.id);
+              {configurations.length > 0 && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1.5">
+                    Конфигурации (необязательно)
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {configurations.map((cfg: any) => {
+                      const active = selectedConfigIds.includes(cfg.id);
                       return (
-                        <div
-                          key={tc.id}
-                          onClick={() => toggleSelectCase(tc.id)}
-                          className="flex items-center gap-2.5 p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800/60 rounded cursor-pointer transition-colors"
-                        >
-                          {isChecked ? (
-                            <CheckSquare className="w-4 h-4 text-[#7700FF] dark:text-[#C084FC] shrink-0" />
-                          ) : (
-                            <Square className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
+                        <button
+                          key={cfg.id}
+                          type="button"
+                          onClick={() =>
+                            setSelectedConfigIds(
+                              active
+                                ? selectedConfigIds.filter((id) => id !== cfg.id)
+                                : [...selectedConfigIds, cfg.id],
+                            )
+                          }
+                          className={cn(
+                            'px-2.5 py-1 rounded-lg text-xs border transition-colors',
+                            active
+                              ? 'bg-indigo-600/20 border-indigo-500 text-indigo-300'
+                              : 'bg-[#0b0e14] border-slate-800 text-slate-400',
                           )}
-                          <div className="flex-1 min-w-0 text-xs">
-                            <span className="text-slate-800 dark:text-slate-200 truncate block">
-                              {tc.title}
-                            </span>
-                            {tc.suite && (
-                              <span className="text-[10px] text-amber-600 dark:text-amber-400 flex items-center gap-1">
-                                <Folder className="w-2.5 h-2.5" />
-                                {tc.suite.name}
-                              </span>
-                            )}
-                          </div>
-                          <span
-                            className={cn(
-                              'px-1.5 py-0.2 rounded text-[9px] font-semibold border uppercase shrink-0',
-                              getPriorityColor(tc.priority),
-                            )}
-                          >
-                            {getPriorityLabel(tc.priority)}
-                          </span>
-                        </div>
+                        >
+                          {cfg.name}
+                        </button>
                       );
-                    })
-                  )}
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-medium text-slate-400">
+                    Начальные тест-кейсы ({selectedCaseIds.length} выбрано)
+                  </label>
+                  <input
+                    value={modalSearch}
+                    onChange={(e) => setModalSearch(e.target.value)}
+                    placeholder="Поиск..."
+                    className="px-2.5 py-1 rounded-lg bg-[#0b0e14] border border-slate-800 text-xs text-white w-48"
+                  />
+                </div>
+                <div className="border border-slate-800 rounded-lg max-h-44 overflow-y-auto divide-y divide-slate-800/60 bg-[#0b0e14]">
+                  {testCases
+                    .filter(
+                      (tc: any) =>
+                        !modalSearch.trim() ||
+                        tc.title.toLowerCase().includes(modalSearch.toLowerCase()),
+                    )
+                    .map((tc: any) => {
+                      const checked = selectedCaseIds.includes(tc.id);
+                      return (
+                        <label
+                          key={tc.id}
+                          className="flex items-center gap-2.5 px-3 py-2 hover:bg-slate-800/40 cursor-pointer text-xs"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedCaseIds([...selectedCaseIds, tc.id]);
+                              } else {
+                                setSelectedCaseIds(
+                                  selectedCaseIds.filter((id) => id !== tc.id),
+                                );
+                              }
+                            }}
+                            className="rounded border-slate-700 bg-slate-900 text-indigo-600"
+                          />
+                          <span className="font-mono text-slate-500 w-16 shrink-0">
+                            {tc.numericId}
+                          </span>
+                          <span className="text-slate-200 truncate">{tc.title}</span>
+                        </label>
+                      );
+                    })}
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+            <div className="px-5 py-3 border-t border-slate-800 flex justify-end gap-2">
               <button
-                type="button"
                 onClick={() => setIsCreating(false)}
-                className="px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                className="px-3.5 py-1.5 rounded-lg border border-slate-700 text-xs text-slate-300"
               >
                 Отмена
               </button>
               <button
-                type="button"
                 onClick={() => createPlanMutation.mutate()}
-                disabled={!title.trim() || createPlanMutation.isPending}
-                className="px-4 py-1.5 bg-gradient-to-r from-[#7700FF] to-[#FF4F12] hover:opacity-95 text-white rounded-lg text-xs font-semibold shadow-rt disabled:opacity-50 transition-all cursor-pointer"
+                disabled={createPlanMutation.isPending}
+                className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium disabled:opacity-50"
               >
-                {createPlanMutation.isPending ? 'Сохранение...' : 'Создать тест-план'}
+                <Check className="w-3.5 h-3.5" />
+                Создать тест-план
               </button>
             </div>
           </div>

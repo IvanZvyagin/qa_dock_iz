@@ -164,6 +164,14 @@ export class TestRunsService {
       },
     });
 
+    // Sync linked TestPoint status if this result came from a TestPlan point
+    if (updated.testPointId) {
+      await this.prisma.testPoint.updateMany({
+        where: { id: updated.testPointId },
+        data: { status: dto.status as any },
+      });
+    }
+
     // Check if all results are executed, update testRun status to COMPLETED
     const remaining = await this.prisma.testResult.count({
       where: { testRunId: runId, status: TestResultStatus.BLOCKED },

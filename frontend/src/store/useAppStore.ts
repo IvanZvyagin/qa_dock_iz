@@ -50,7 +50,7 @@ interface AppState {
   token: string | null;
   theme: ThemeMode;
   currentProject: Project | null;
-  activeTab: 'test-cases' | 'test-plans' | 'test-runs' | 'automation' | 'settings';
+  activeTab: 'test-cases' | 'test-plans' | 'test-runs' | 'configurations' | 'automation' | 'settings';
   isEditorOpen: boolean;
   editingTestCaseId: string | null;
   activeTestRunId: string | null;
@@ -60,7 +60,7 @@ interface AppState {
   setAuth: (user: User, token: string) => void;
   logout: () => void;
   setCurrentProject: (project: Project | null) => void;
-  setActiveTab: (tab: 'test-cases' | 'test-plans' | 'test-runs' | 'automation' | 'settings') => void;
+  setActiveTab: (tab: 'test-cases' | 'test-plans' | 'test-runs' | 'configurations' | 'automation' | 'settings') => void;
   selectedSuiteId: string | null;
   setSelectedSuiteId: (suiteId: string | null) => void;
   openEditor: (testCaseId?: string | null) => void;

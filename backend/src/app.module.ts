@@ -10,6 +10,7 @@ import { TestRunsModule } from './modules/test-runs/test-runs.module';
 import { AutomationIntegrationModule } from './modules/automation-integration/automation-integration.module';
 
 import { TestSuitesModule } from './modules/test-suites/test-suites.module';
+import { ConfigurationsModule } from './modules/configurations/configurations.module';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { TestSuitesModule } from './modules/test-suites/test-suites.module';
     TagsModule,
     TestPlansModule,
     TestRunsModule,
+    ConfigurationsModule,
     AutomationIntegrationModule,
   ],
 })
