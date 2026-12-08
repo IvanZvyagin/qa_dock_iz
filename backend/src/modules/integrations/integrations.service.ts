@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertSafeOutboundUrl } from '../../common/utils/url-safety';
 
 @Injectable()
 export class IntegrationsService {
@@ -41,6 +42,7 @@ export class IntegrationsService {
     if (!dto.name?.trim() || !dto.baseUrl?.trim() || !dto.type?.trim()) {
       throw new BadRequestException('type, name and baseUrl are required');
     }
+    assertSafeOutboundUrl(dto.baseUrl);
     return this.prisma.projectIntegration.create({
       data: {
         projectId,
@@ -85,6 +87,9 @@ export class IntegrationsService {
       where: { id, projectId },
     });
     if (!existing) throw new NotFoundException('Integration not found');
+    if (dto.baseUrl !== undefined) {
+      assertSafeOutboundUrl(dto.baseUrl);
+    }
 
     return this.prisma.projectIntegration.update({
       where: { id },
@@ -134,6 +139,7 @@ export class IntegrationsService {
       where: { id: integrationId, projectId, isActive: true },
     });
     if (!integration) throw new NotFoundException('Active integration not found');
+    assertSafeOutboundUrl(integration.baseUrl);
 
     let issueUrl = '';
     let issueKey = '';

@@ -15,14 +15,22 @@ import { CreateTestCaseDto } from './dto/create-test-case.dto';
 import { UpdateTestCaseDto } from './dto/update-test-case.dto';
 import { BulkActionDto, FilterTestCaseDto } from './dto/filter-test-case.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { ProjectAccessGuard } from '../../common/guards/project-access.guard';
+import {
+  ProjectRoles,
+  PROJECT_AUTHOR_ROLES,
+  PROJECT_LEAD_ROLES,
+  PROJECT_QA_ROLES,
+} from '../../common/decorators/project-roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 
 @Controller('api/v1/projects/:projectId/test-cases')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, ProjectAccessGuard)
 export class TestCasesController {
   constructor(private readonly testCasesService: TestCasesService) {}
 
   @Post()
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   async create(
     @Param('projectId') projectId: string,
     @Body() dto: CreateTestCaseDto,
@@ -48,6 +56,7 @@ export class TestCasesController {
   }
 
   @Patch(':id')
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   async update(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -58,6 +67,7 @@ export class TestCasesController {
   }
 
   @Delete(':id')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   async remove(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -66,6 +76,7 @@ export class TestCasesController {
   }
 
   @Post(':id/restore')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   async restore(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -74,6 +85,7 @@ export class TestCasesController {
   }
 
   @Delete(':id/permanent')
+  @ProjectRoles(...PROJECT_LEAD_ROLES)
   async removePermanent(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -82,11 +94,13 @@ export class TestCasesController {
   }
 
   @Post('trash/empty')
+  @ProjectRoles(...PROJECT_LEAD_ROLES)
   async emptyTrash(@Param('projectId') projectId: string) {
     return this.testCasesService.emptyTrash(projectId);
   }
 
   @Patch(':id/favorite')
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   async toggleFavorite(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -104,6 +118,7 @@ export class TestCasesController {
   }
 
   @Post(':id/comments')
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   async addComment(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -114,6 +129,7 @@ export class TestCasesController {
   }
 
   @Delete(':id/comments/:commentId')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   async deleteComment(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -123,6 +139,7 @@ export class TestCasesController {
   }
 
   @Post('import')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   async importCases(
     @Param('projectId') projectId: string,
     @CurrentUser('id') userId: string,
@@ -132,6 +149,7 @@ export class TestCasesController {
   }
 
   @Post('bulk')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   async bulkAction(
     @Param('projectId') projectId: string,
     @Body() dto: BulkActionDto,
@@ -140,6 +158,7 @@ export class TestCasesController {
   }
 
   @Post(':id/attachments')
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   async addAttachment(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -158,6 +177,7 @@ export class TestCasesController {
   }
 
   @Delete(':id/attachments/:attachmentId')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   async deleteAttachment(
     @Param('projectId') projectId: string,
     @Param('id') id: string,

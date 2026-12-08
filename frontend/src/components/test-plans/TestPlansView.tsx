@@ -24,12 +24,14 @@ import {
   Lock,
   Unlock,
   RefreshCw,
+  Upload,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { api } from '../../lib/api';
 import { cn, getPriorityColor, getPriorityLabel } from '../../lib/utils';
 import { TableSkeleton } from '../ui/Skeleton';
 import { useToast } from '../ui/Toast';
+import { ImportTestPlanModal } from './ImportTestPlanModal';
 
 const PLAN_STATUS_META: Record<string, { label: string; cls: string }> = {
   PLANNED: {
@@ -96,6 +98,7 @@ export const TestPlansView: React.FC = () => {
 
   // Create Plan modal state
   const [isCreating, setIsCreating] = useState(false);
+  const [isImportingPlan, setIsImportingPlan] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [build, setBuild] = useState('');
@@ -1058,7 +1061,7 @@ export const TestPlansView: React.FC = () => {
                             <td className="py-2.5 px-3">
                               <span
                                 className={cn(
-                                  'px-2 py-0.5 rounded text-[10px] font-medium border',
+                                  'inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded text-[10px] font-medium border leading-tight',
                                   getPriorityColor(tc?.priority),
                                 )}
                               >
@@ -1457,13 +1460,22 @@ export const TestPlansView: React.FC = () => {
           </select>
         </div>
 
-        <button
-          onClick={() => setIsCreating(true)}
-          className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-colors shadow-sm"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          Создать тест-план
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setIsImportingPlan(true)}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            Импорт (.xlsx)
+          </button>
+          <button
+            onClick={() => setIsCreating(true)}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-colors shadow-sm"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Создать тест-план
+          </button>
+        </div>
       </div>
 
       {/* Plans List */}
@@ -1749,6 +1761,14 @@ export const TestPlansView: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+      {currentProject?.id && (
+        <ImportTestPlanModal
+          isOpen={isImportingPlan}
+          onClose={() => setIsImportingPlan(false)}
+          projectId={currentProject.id}
+          onImported={(planId) => setSelectedPlanId(planId)}
+        />
       )}
     </div>
   );

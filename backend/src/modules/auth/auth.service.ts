@@ -39,7 +39,7 @@ export class AuthService {
         name: dto.name,
         email: dto.email.toLowerCase(),
         passwordHash,
-        role: dto.role || 'QA_ENGINEER',
+        role: 'QA_ENGINEER',
       },
       select: {
         id: true,

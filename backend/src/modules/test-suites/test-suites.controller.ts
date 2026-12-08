@@ -12,9 +12,15 @@ import { TestSuitesService } from './test-suites.service';
 import { CreateTestSuiteDto } from './dto/create-test-suite.dto';
 import { UpdateTestSuiteDto } from './dto/update-test-suite.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { ProjectAccessGuard } from '../../common/guards/project-access.guard';
+import {
+  ProjectRoles,
+  PROJECT_AUTHOR_ROLES,
+  PROJECT_LEAD_ROLES,
+} from '../../common/decorators/project-roles.decorator';
 
 @Controller('api/v1/projects/:projectId/suites')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, ProjectAccessGuard)
 export class TestSuitesController {
   constructor(private readonly testSuitesService: TestSuitesService) {}
 
@@ -32,6 +38,7 @@ export class TestSuitesController {
   }
 
   @Post()
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   async create(
     @Param('projectId') projectId: string,
     @Body() dto: CreateTestSuiteDto,
@@ -40,6 +47,7 @@ export class TestSuitesController {
   }
 
   @Patch(':id')
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   async update(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -49,6 +57,7 @@ export class TestSuitesController {
   }
 
   @Delete(':id')
+  @ProjectRoles(...PROJECT_LEAD_ROLES)
   async remove(
     @Param('projectId') projectId: string,
     @Param('id') id: string,

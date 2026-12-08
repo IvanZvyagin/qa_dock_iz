@@ -12,11 +12,18 @@ import { ProjectsService } from './projects.service';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { ProjectAccessGuard } from '../../common/guards/project-access.guard';
+import {
+  ProjectRoles,
+  PROJECT_ADMIN_ROLES,
+  PROJECT_AUTHOR_ROLES,
+  PROJECT_LEAD_ROLES,
+} from '../../common/decorators/project-roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Role } from '@prisma/client';
 
 @Controller('api/v1/projects')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, ProjectAccessGuard)
 export class ProjectsController {
   constructor(private readonly projectsService: ProjectsService) {}
 
@@ -39,6 +46,7 @@ export class ProjectsController {
   }
 
   @Patch(':id')
+  @ProjectRoles(...PROJECT_ADMIN_ROLES)
   async update(
     @Param('id') id: string,
     @Body() dto: UpdateProjectDto,
@@ -47,6 +55,7 @@ export class ProjectsController {
   }
 
   @Delete(':id')
+  @ProjectRoles(...PROJECT_ADMIN_ROLES)
   async remove(@Param('id') id: string, @CurrentUser() user: any) {
     return this.projectsService.remove(id, user);
   }
@@ -62,6 +71,7 @@ export class ProjectsController {
   }
 
   @Post(':id/members')
+  @ProjectRoles(...PROJECT_ADMIN_ROLES)
   async addMember(
     @Param('id') id: string,
     @Body('email') email: string,
@@ -71,6 +81,7 @@ export class ProjectsController {
   }
 
   @Delete(':id/members/:userId')
+  @ProjectRoles(...PROJECT_ADMIN_ROLES)
   async removeMember(
     @Param('id') id: string,
     @Param('userId') userId: string,
@@ -79,16 +90,19 @@ export class ProjectsController {
   }
 
   @Get(':id/tokens')
+  @ProjectRoles(...PROJECT_LEAD_ROLES)
   async getTokens(@Param('id') id: string) {
     return this.projectsService.getTokens(id);
   }
 
   @Post(':id/tokens')
+  @ProjectRoles(...PROJECT_ADMIN_ROLES)
   async createToken(@Param('id') id: string, @Body('name') name: string) {
     return this.projectsService.createToken(id, name);
   }
 
   @Delete(':id/tokens/:tokenId')
+  @ProjectRoles(...PROJECT_ADMIN_ROLES)
   async deleteToken(
     @Param('id') id: string,
     @Param('tokenId') tokenId: string,
@@ -97,11 +111,13 @@ export class ProjectsController {
   }
 
   @Get(':id/webhooks')
+  @ProjectRoles(...PROJECT_LEAD_ROLES)
   async getWebhooks(@Param('id') id: string) {
     return this.projectsService.getWebhooks(id);
   }
 
   @Post(':id/webhooks')
+  @ProjectRoles(...PROJECT_ADMIN_ROLES)
   async createWebhook(
     @Param('id') id: string,
     @Body() dto: { name: string; url: string; events: string[]; secret?: string },
@@ -110,6 +126,7 @@ export class ProjectsController {
   }
 
   @Patch(':id/webhooks/:webhookId')
+  @ProjectRoles(...PROJECT_ADMIN_ROLES)
   async updateWebhook(
     @Param('id') id: string,
     @Param('webhookId') webhookId: string,
@@ -119,6 +136,7 @@ export class ProjectsController {
   }
 
   @Delete(':id/webhooks/:webhookId')
+  @ProjectRoles(...PROJECT_ADMIN_ROLES)
   async deleteWebhook(
     @Param('id') id: string,
     @Param('webhookId') webhookId: string,
@@ -134,6 +152,7 @@ export class ProjectsController {
   }
 
   @Post(':id/custom-fields')
+  @ProjectRoles(...PROJECT_ADMIN_ROLES)
   async createCustomField(
     @Param('id') id: string,
     @Body() body: { name: string; fieldType?: 'TEXT' | 'NUMBER' | 'SELECT' | 'CHECKBOX'; options?: string[]; isRequired?: boolean },
@@ -142,6 +161,7 @@ export class ProjectsController {
   }
 
   @Patch(':id/custom-fields/:fieldId')
+  @ProjectRoles(...PROJECT_ADMIN_ROLES)
   async updateCustomField(
     @Param('id') id: string,
     @Param('fieldId') fieldId: string,
@@ -151,6 +171,7 @@ export class ProjectsController {
   }
 
   @Delete(':id/custom-fields/:fieldId')
+  @ProjectRoles(...PROJECT_ADMIN_ROLES)
   async deleteCustomField(
     @Param('id') id: string,
     @Param('fieldId') fieldId: string,
@@ -166,6 +187,7 @@ export class ProjectsController {
   }
 
   @Post(':id/saved-filters')
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   async createSavedFilter(
     @Param('id') id: string,
     @CurrentUser('id') userId: string,
@@ -175,6 +197,7 @@ export class ProjectsController {
   }
 
   @Delete(':id/saved-filters/:filterId')
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   async deleteSavedFilter(
     @Param('id') id: string,
     @Param('filterId') filterId: string,

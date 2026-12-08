@@ -12,6 +12,7 @@ import {
 } from './dto/automation-json-payload.dto';
 import { TestResultStatus, TestRunStatus, Priority, TestCaseStatus } from '@prisma/client';
 import { NotificationsService } from '../notifications/notifications.service';
+import { assertSafeOutboundUrl } from '../../common/utils/url-safety';
 
 export interface ParsedItem {
   automationId?: string;
@@ -465,6 +466,8 @@ export class AutomationIntegrationService {
       token = integration.apiToken;
       integrationName = integration.name;
     }
+
+    assertSafeOutboundUrl(targetUrl);
 
     const payload = {
       event: 'TRIGGER_PIPELINE',

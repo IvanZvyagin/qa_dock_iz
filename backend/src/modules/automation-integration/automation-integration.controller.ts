@@ -13,7 +13,10 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Request } from 'express';
-import { AuthGuard } from '@nestjs/passport';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { ProjectAccessGuard } from '../../common/guards/project-access.guard';
+import { ApiTokenOrJwtGuard } from '../../common/guards/api-token-or-jwt.guard';
+import { ProjectRoles, PROJECT_AUTHOR_ROLES } from '../../common/decorators/project-roles.decorator';
 import { AutomationIntegrationService } from './automation-integration.service';
 
 @Controller('api/v1/projects/:projectId/automation')
@@ -23,6 +26,7 @@ export class AutomationIntegrationController {
   ) {}
 
   @Post('results')
+  @UseGuards(ApiTokenOrJwtGuard)
   @HttpCode(HttpStatus.OK)
   async ingestResults(
     @Param('projectId') projectId: string,
@@ -36,13 +40,14 @@ export class AutomationIntegrationController {
   }
 
   @Get('tests')
-  @UseGuards(AuthGuard('jwt'))
+  @UseGuards(JwtAuthGuard, ProjectAccessGuard)
   listAutoTests(@Param('projectId') projectId: string) {
     return this.automationService.listAutoTests(projectId);
   }
 
   @Patch('tests/:autoTestId/link')
-  @UseGuards(AuthGuard('jwt'))
+  @UseGuards(JwtAuthGuard, ProjectAccessGuard)
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   linkAutoTest(
     @Param('projectId') projectId: string,
     @Param('autoTestId') autoTestId: string,
@@ -52,7 +57,8 @@ export class AutomationIntegrationController {
   }
 
   @Delete('tests/:autoTestId')
-  @UseGuards(AuthGuard('jwt'))
+  @UseGuards(JwtAuthGuard, ProjectAccessGuard)
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   deleteAutoTest(
     @Param('projectId') projectId: string,
     @Param('autoTestId') autoTestId: string,
@@ -61,7 +67,8 @@ export class AutomationIntegrationController {
   }
 
   @Post('trigger')
-  @UseGuards(AuthGuard('jwt'))
+  @UseGuards(JwtAuthGuard, ProjectAccessGuard)
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   triggerPipeline(
     @Param('projectId') projectId: string,
     @Body() body: { integrationId?: string; testPlanId?: string; branch?: string; environment?: string },

@@ -15,6 +15,7 @@ import { AdminModule } from './modules/admin/admin.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { DashboardsModule } from './modules/dashboards/dashboards.module';
+import { HealthController } from './health.controller';
 
 @Module({
   imports: [
@@ -37,5 +38,6 @@ import { DashboardsModule } from './modules/dashboards/dashboards.module';
     IntegrationsModule,
     DashboardsModule,
   ],
+  controllers: [HealthController],
 })
 export class AppModule {}

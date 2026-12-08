@@ -8,9 +8,16 @@ describe('TestCasesService', () => {
     prismaMock = {
       testCase: {
         aggregate: jest.fn().mockResolvedValue({ _max: { numericId: 100005 } }),
+        findMany: jest.fn().mockResolvedValue([]),
         create: jest.fn().mockImplementation(({ data }) =>
           Promise.resolve({
             id: `tc-${data.numericId}`,
+            ...data,
+          }),
+        ),
+        update: jest.fn().mockImplementation(({ where, data }) =>
+          Promise.resolve({
+            id: where.id,
             ...data,
           }),
         ),
@@ -72,5 +79,56 @@ describe('TestCasesService', () => {
       }),
     );
     expect(prismaMock.testCaseVersion.create).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves explicit Test IT numericId and updates or skips duplicates', async () => {
+    prismaMock.testCase.findMany.mockResolvedValue([
+      { id: 'existing-109467', numericId: 109467, version: 2 },
+    ]);
+
+    const updatedRes = await service.importCases('prj-1', 'user-1', {
+      onDuplicate: 'update',
+      items: [
+        {
+          numericId: 109467,
+          title: 'Авторизация Аннотатора (обновлённый)',
+          sectionName: 'ГК МЦ Платформа Разметки',
+          priority: 'MEDIUM',
+          status: 'NEEDS_WORK',
+        },
+        {
+          numericId: 109468,
+          title: 'Новый кейс с родным ID',
+          sectionName: 'ГК МЦ Платформа Разметки',
+        },
+      ],
+    });
+
+    expect(updatedRes.updated).toBe(1);
+    expect(updatedRes.imported).toBe(1);
+    expect(prismaMock.testCase.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'existing-109467' },
+        data: expect.objectContaining({
+          title: 'Авторизация Аннотатора (обновлённый)',
+          version: 3,
+        }),
+      }),
+    );
+    expect(prismaMock.testCase.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          numericId: 109468,
+          title: 'Новый кейс с родным ID',
+        }),
+      }),
+    );
+
+    const skippedRes = await service.importCases('prj-1', 'user-1', {
+      onDuplicate: 'skip',
+      items: [{ numericId: 109467, title: 'Should be skipped' }],
+    });
+    expect(skippedRes.skipped).toBe(1);
+    expect(skippedRes.imported).toBe(0);
   });
 });

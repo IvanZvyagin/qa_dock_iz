@@ -19,6 +19,7 @@ export const AutomationWebhookGuide: React.FC = () => {
   const webhookUrl = `${window.location.origin}/api/v1/projects/${projectId}/automation/results`;
 
   const curlJsonSnippet = `curl -X POST "${webhookUrl}" \\
+  -H "Authorization: PrivateToken <YOUR_API_TOKEN>" \\
   -H "Content-Type: application/json" \\
   -d '{
     "title": "CI Регрессия - Прогон #45",
@@ -41,6 +42,7 @@ export const AutomationWebhookGuide: React.FC = () => {
   }'`;
 
   const curlXmlSnippet = `curl -X POST "${webhookUrl}" \\
+  -H "Authorization: PrivateToken <YOUR_API_TOKEN>" \\
   -H "Content-Type: application/xml" \\
   --data-binary @junit-report.xml`;
 
@@ -56,13 +58,14 @@ export default defineConfig({
 
 // В шаге пайплайна CI/CD:
 // npx playwright test
-// curl -X POST "${webhookUrl}" -H "Content-Type: application/xml" --data-binary @junit-results.xml`;
+// curl -X POST "${webhookUrl}" -H "Authorization: PrivateToken $QA_DOCK_TOKEN" -H "Content-Type: application/xml" --data-binary @junit-results.xml`;
 
   const pytestSnippet = `# В Pytest (генерация JUnit XML):
 # pytest --junitxml=report.xml
 
 # В шаге пайплайна CI/CD:
 curl -X POST "${webhookUrl}" \\
+  -H "Authorization: PrivateToken $QA_DOCK_TOKEN" \\
   -H "Content-Type: application/xml" \\
   --data-binary @report.xml`;
 

@@ -11,6 +11,7 @@ import { UpdateProjectDto } from './dto/update-project.dto';
 import { Role } from '@prisma/client';
 import * as crypto from 'crypto';
 import { AuditService } from '../admin/audit.service';
+import { assertSafeOutboundUrl } from '../../common/utils/url-safety';
 
 @Injectable()
 export class ProjectsService {
@@ -50,7 +51,7 @@ export class ProjectsService {
         },
         _count: {
           select: {
-            testCases: true,
+            testCases: { where: { deletedAt: null } },
             testPlans: true,
             testRuns: true,
           },
@@ -78,7 +79,7 @@ export class ProjectsService {
         },
         _count: {
           select: {
-            testCases: true,
+            testCases: { where: { deletedAt: null } },
             testPlans: true,
             testRuns: true,
           },
@@ -102,7 +103,7 @@ export class ProjectsService {
         tags: true,
         _count: {
           select: {
-            testCases: true,
+            testCases: { where: { deletedAt: null } },
             testPlans: true,
             testRuns: true,
           },
@@ -139,7 +140,7 @@ export class ProjectsService {
       include: {
         _count: {
           select: {
-            testCases: true,
+            testCases: { where: { deletedAt: null } },
             testPlans: true,
             testRuns: true,
           },
@@ -230,7 +231,7 @@ export class ProjectsService {
   async getAnalytics(projectId: string) {
     const [cases, runs, plans] = await Promise.all([
       this.prisma.testCase.findMany({
-        where: { projectId },
+        where: { projectId, deletedAt: null },
         select: {
           id: true,
           numericId: true,
@@ -389,6 +390,16 @@ export class ProjectsService {
   async getWebhooks(projectId: string) {
     return this.prisma.webhook.findMany({
       where: { projectId },
+      select: {
+        id: true,
+        projectId: true,
+        name: true,
+        url: true,
+        events: true,
+        isActive: true,
+        createdAt: true,
+        updatedAt: true,
+      },
       orderBy: { createdAt: 'desc' },
     });
   }
@@ -397,14 +408,24 @@ export class ProjectsService {
     projectId: string,
     dto: { name: string; url: string; events: string[]; secret?: string },
   ) {
+    assertSafeOutboundUrl(dto.url);
     return this.prisma.webhook.create({
       data: {
         projectId,
         name: dto.name,
-        url: dto.url,
+        url: dto.url.trim(),
         events: dto.events || ['TEST_RUN_COMPLETED'],
         secret: dto.secret || null,
         isActive: true,
+      },
+      select: {
+        id: true,
+        projectId: true,
+        name: true,
+        url: true,
+        events: true,
+        isActive: true,
+        createdAt: true,
       },
     });
   }
@@ -414,16 +435,30 @@ export class ProjectsService {
     webhookId: string,
     dto: { name?: string; url?: string; events?: string[]; isActive?: boolean },
   ) {
+    if (dto.url !== undefined) {
+      assertSafeOutboundUrl(dto.url);
+    }
     await this.prisma.webhook.updateMany({
       where: { id: webhookId, projectId },
       data: {
         name: dto.name,
-        url: dto.url,
+        url: dto.url !== undefined ? dto.url.trim() : undefined,
         events: dto.events,
         isActive: dto.isActive,
       },
     });
-    return this.prisma.webhook.findFirst({ where: { id: webhookId, projectId } });
+    return this.prisma.webhook.findFirst({
+      where: { id: webhookId, projectId },
+      select: {
+        id: true,
+        projectId: true,
+        name: true,
+        url: true,
+        events: true,
+        isActive: true,
+        updatedAt: true,
+      },
+    });
   }
 
   async deleteWebhook(projectId: string, webhookId: string) {

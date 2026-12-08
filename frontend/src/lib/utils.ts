@@ -32,6 +32,10 @@ export function getStatusColor(status: string) {
       return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/40';
     case 'FAILED':
       return 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/20 dark:text-rose-300 dark:border-rose-500/40';
+    case 'BLOCKED':
+      return 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-500/20 dark:text-orange-300 dark:border-orange-500/40';
+    case 'NOT_STARTED':
+      return 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-500/20 dark:text-slate-300 dark:border-slate-500/40';
     case 'SKIPPED':
       return 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/40';
     case 'PLANNED':
@@ -82,6 +86,8 @@ export function getStatusLabel(status?: string): string {
       return 'Пропущен';
     case 'BLOCKED':
       return 'Заблокирован';
+    case 'NOT_STARTED':
+      return 'Не запущен';
     case 'ACTIVE':
       return 'Активный';
     case 'READY':

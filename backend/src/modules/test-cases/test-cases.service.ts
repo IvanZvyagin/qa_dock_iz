@@ -29,6 +29,7 @@ export class TestCasesService {
     const { steps, tagIds, ...caseData } = dto;
 
     const maxRes = await this.prisma.testCase.aggregate({
+      where: { projectId },
       _max: { numericId: true },
     });
     const nextNumericId = (maxRes._max.numericId ?? 100000) + 1;
@@ -163,7 +164,31 @@ export class TestCasesService {
       if (filter.suiteId === 'root' || filter.suiteId === 'none') {
         where.suiteId = null;
       } else {
-        where.suiteId = filter.suiteId;
+        // Include the selected suite and all of its nested child suites recursively
+        const projectSuites = await this.prisma.testSuite.findMany({
+          where: { projectId },
+          select: { id: true, parentId: true },
+        });
+        const childrenByParent = new Map<string, string[]>();
+        for (const s of projectSuites) {
+          if (s.parentId) {
+            const list = childrenByParent.get(s.parentId) || [];
+            list.push(s.id);
+            childrenByParent.set(s.parentId, list);
+          }
+        }
+        const descendantIds = new Set<string>([filter.suiteId]);
+        const queue = [filter.suiteId];
+        while (queue.length > 0) {
+          const cur = queue.shift()!;
+          for (const kid of childrenByParent.get(cur) || []) {
+            if (!descendantIds.has(kid)) {
+              descendantIds.add(kid);
+              queue.push(kid);
+            }
+          }
+        }
+        where.suiteId = { in: Array.from(descendantIds) };
       }
     }
 
@@ -586,7 +611,9 @@ export class TestCasesService {
     userId: string,
     body: {
       defaultSuiteId?: string | null;
+      onDuplicate?: 'update' | 'skip';
       items: Array<{
+        numericId?: number | string | null;
         title: string;
         description?: string;
         preConditions?: string;
@@ -609,20 +636,84 @@ export class TestCasesService {
       throw new BadRequestException('Нет тест-кейсов для импорта');
     }
 
+    const onDuplicate = body.onDuplicate === 'skip' ? 'skip' : 'update';
+
     const maxAgg = await this.prisma.testCase.aggregate({
       where: { projectId },
       _max: { numericId: true },
     });
     let nextNumericId = Math.max(100000, maxAgg._max.numericId || 100000) + 1;
 
-    // Cache existing suites by lowercase name
+    // Cache existing cases by numericId in this project to preserve Test IT IDs safely
+    const existingByNumericId = new Map<number, { id: string; version: number }>();
+    if (typeof this.prisma.testCase.findMany === 'function') {
+      const existingCases = await this.prisma.testCase.findMany({
+        where: { projectId, numericId: { not: null } },
+        select: { id: true, numericId: true, version: true },
+      });
+      for (const c of existingCases) {
+        if (typeof c.numericId === 'number') {
+          existingByNumericId.set(c.numericId, { id: c.id, version: c.version });
+          if (c.numericId >= nextNumericId) {
+            nextNumericId = c.numericId + 1;
+          }
+        }
+      }
+    }
+
+    // Cache existing suites by (parentId + lowercase name) to support nested section paths
     const existingSuites = await this.prisma.testSuite.findMany({
       where: { projectId },
     });
+    const suiteKey = (parentId: string | null, name: string) =>
+      `${parentId || 'ROOT'}::${name.trim().toLowerCase()}`;
     const suiteMap = new Map<string, string>();
+    const suiteByNameMap = new Map<string, string>();
     for (const s of existingSuites) {
-      suiteMap.set(s.name.trim().toLowerCase(), s.id);
+      suiteMap.set(suiteKey(s.parentId || null, s.name), s.id);
+      if (!suiteByNameMap.has(s.name.trim().toLowerCase())) {
+        suiteByNameMap.set(s.name.trim().toLowerCase(), s.id);
+      }
     }
+
+    const resolveSuiteId = async (sectionName?: string): Promise<string | null> => {
+      if (!sectionName || !sectionName.trim()) {
+        return body.defaultSuiteId || null;
+      }
+      const parts = sectionName
+        .split(/\s*(?:->|→|>|\\)\s*/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (parts.length === 0) return body.defaultSuiteId || null;
+
+      // Single-level section: reuse existing suite by name if defaultSuiteId isn't forcing a subtree
+      if (parts.length === 1 && !body.defaultSuiteId) {
+        const existingId = suiteByNameMap.get(parts[0].toLowerCase());
+        if (existingId) return existingId;
+      }
+
+      let parentId: string | null = body.defaultSuiteId || null;
+      for (const part of parts) {
+        const k = suiteKey(parentId, part);
+        if (suiteMap.has(k)) {
+          parentId = suiteMap.get(k)!;
+        } else {
+          const createdSuite = await this.prisma.testSuite.create({
+            data: {
+              projectId,
+              name: part,
+              parentId,
+            },
+          });
+          suiteMap.set(k, createdSuite.id);
+          if (!suiteByNameMap.has(part.toLowerCase())) {
+            suiteByNameMap.set(part.toLowerCase(), createdSuite.id);
+          }
+          parentId = createdSuite.id;
+        }
+      }
+      return parentId;
+    };
 
     // Cache existing tags by lowercase name
     const existingTags = await this.prisma.tag.findMany({
@@ -644,28 +735,33 @@ export class TestCasesService {
     ]);
     const validTypes = new Set(['TEST_CASE', 'CHECKLIST', 'SHARED_STEP']);
 
+    const parseNumericId = (raw: number | string | null | undefined): number | null => {
+      if (raw === null || raw === undefined || raw === '') return null;
+      if (typeof raw === 'number' && Number.isInteger(raw) && raw > 0) return raw;
+      const digits = String(raw).trim().replace(/[^\d]/g, '');
+      if (!digits) return null;
+      const num = parseInt(digits, 10);
+      return Number.isSafeInteger(num) && num > 0 && num <= 2147483647 ? num : null;
+    };
+
     let importedCount = 0;
+    let updatedCount = 0;
+    let skippedCount = 0;
 
     for (const item of body.items) {
       if (!item.title || !item.title.trim()) continue;
 
-      let suiteId: string | null = body.defaultSuiteId || null;
-      if (item.sectionName && item.sectionName.trim()) {
-        const key = item.sectionName.trim().toLowerCase();
-        if (suiteMap.has(key)) {
-          suiteId = suiteMap.get(key)!;
-        } else {
-          const createdSuite = await this.prisma.testSuite.create({
-            data: {
-              projectId,
-              name: item.sectionName.trim(),
-              parentId: body.defaultSuiteId || null,
-            },
-          });
-          suiteMap.set(key, createdSuite.id);
-          suiteId = createdSuite.id;
-        }
+      const explicitNumericId = parseNumericId(item.numericId);
+      const existing = explicitNumericId !== null
+        ? existingByNumericId.get(explicitNumericId)
+        : undefined;
+
+      if (existing && onDuplicate === 'skip') {
+        skippedCount++;
+        continue;
       }
+
+      const suiteId = await resolveSuiteId(item.sectionName);
 
       const tagIds: string[] = [];
       if (Array.isArray(item.tags)) {
@@ -705,12 +801,76 @@ export class TestCasesService {
             }))
         : [];
 
+      if (existing) {
+        const nextVersion = existing.version + 1;
+        await this.prisma.testCase.update({
+          where: { id: existing.id },
+          data: {
+            suiteId,
+            title: item.title.trim(),
+            description: item.description ?? null,
+            preConditions: item.preConditions ?? null,
+            postConditions: item.postConditions ?? null,
+            priority,
+            status,
+            workItemType,
+            duration: item.duration || null,
+            isAutomated: Boolean(item.isAutomated),
+            automationId: item.automationId || null,
+            links: item.links || undefined,
+            parameters: item.parameters || undefined,
+            deletedAt: null,
+            version: nextVersion,
+            tags: { set: tagIds.map((id) => ({ id })) },
+            steps: {
+              deleteMany: {},
+              ...(steps.length > 0 ? { create: steps } : {}),
+            },
+          },
+        });
+
+        await this.prisma.testCaseVersion.create({
+          data: {
+            testCaseId: existing.id,
+            version: nextVersion,
+            title: item.title.trim(),
+            description: item.description ?? null,
+            preConditions: item.preConditions ?? null,
+            postConditions: item.postConditions ?? null,
+            priority,
+            status,
+            stepsSnapshot: steps,
+            changedById: userId || null,
+          },
+        });
+
+        existingByNumericId.set(explicitNumericId!, {
+          id: existing.id,
+          version: nextVersion,
+        });
+        updatedCount++;
+        continue;
+      }
+
+      let assignedNumericId: number;
+      if (explicitNumericId !== null) {
+        assignedNumericId = explicitNumericId;
+        if (assignedNumericId >= nextNumericId) {
+          nextNumericId = assignedNumericId + 1;
+        }
+      } else {
+        while (existingByNumericId.has(nextNumericId)) {
+          nextNumericId++;
+        }
+        assignedNumericId = nextNumericId++;
+      }
+
       const created = await this.prisma.testCase.create({
         data: {
           projectId,
           suiteId,
           authorId: userId || null,
-          numericId: nextNumericId++,
+          numericId: assignedNumericId,
           title: item.title.trim(),
           description: item.description || null,
           preConditions: item.preConditions || null,
@@ -727,6 +887,8 @@ export class TestCasesService {
           steps: steps.length > 0 ? { create: steps } : undefined,
         },
       });
+
+      existingByNumericId.set(assignedNumericId, { id: created.id, version: 1 });
 
       await this.prisma.testCaseVersion.create({
         data: {
@@ -746,6 +908,11 @@ export class TestCasesService {
       importedCount++;
     }
 
-    return { imported: importedCount };
+    return {
+      imported: importedCount,
+      updated: updatedCount,
+      skipped: skippedCount,
+      totalProcessed: importedCount + updatedCount + skippedCount,
+    };
   }
 }

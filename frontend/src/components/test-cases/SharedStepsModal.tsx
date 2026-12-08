@@ -195,7 +195,7 @@ export const SharedStepsModal: React.FC<SharedStepsModalProps> = ({
                     </div>
 
                     <div className="flex items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400 flex-wrap">
-                      <span className={cn('px-1.5 py-0.2 rounded border font-semibold', getPriorityColor(tc.priority))}>
+                      <span className={cn('inline-flex items-center whitespace-nowrap px-1.5 py-0.5 rounded border font-semibold leading-tight', getPriorityColor(tc.priority))}>
                         {getPriorityLabel(tc.priority)}
                       </span>
                       <span>
@@ -219,10 +219,10 @@ export const SharedStepsModal: React.FC<SharedStepsModalProps> = ({
               <div className="space-y-3">
                 <div>
                   <div className="flex items-center gap-1.5 mb-1">
-                    <span className={cn('px-1.5 py-0.2 rounded text-[10px] font-semibold border', getPriorityColor(selectedCase.priority))}>
+                    <span className={cn('inline-flex items-center whitespace-nowrap px-1.5 py-0.5 rounded text-[10px] font-semibold border leading-tight', getPriorityColor(selectedCase.priority))}>
                       {getPriorityLabel(selectedCase.priority)}
                     </span>
-                    <span className={cn('px-1.5 py-0.2 rounded text-[10px] font-semibold border', getStatusColor(selectedCase.status))}>
+                    <span className={cn('inline-flex items-center whitespace-nowrap px-1.5 py-0.5 rounded text-[10px] font-semibold border leading-tight', getStatusColor(selectedCase.status))}>
                       {getStatusLabel(selectedCase.status)}
                     </span>
                     {selectedCase.isShared && (

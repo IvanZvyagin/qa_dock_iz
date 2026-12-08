@@ -14,9 +14,11 @@ import {
   UpdateConfigurationDto,
 } from './configurations.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { ProjectAccessGuard } from '../../common/guards/project-access.guard';
+import { ProjectRoles, PROJECT_QA_ROLES } from '../../common/decorators/project-roles.decorator';
 
 @Controller('api/v1/projects/:projectId/configurations')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, ProjectAccessGuard)
 export class ConfigurationsController {
   constructor(private readonly configurationsService: ConfigurationsService) {}
 
@@ -31,6 +33,7 @@ export class ConfigurationsController {
   }
 
   @Post('parameters')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   createParameter(
     @Param('projectId') projectId: string,
     @Body() body: { name: string; values: string[] },
@@ -39,6 +42,7 @@ export class ConfigurationsController {
   }
 
   @Patch('parameters/:paramId')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   updateParameter(
     @Param('projectId') projectId: string,
     @Param('paramId') paramId: string,
@@ -48,6 +52,7 @@ export class ConfigurationsController {
   }
 
   @Delete('parameters/:paramId')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   deleteParameter(
     @Param('projectId') projectId: string,
     @Param('paramId') paramId: string,
@@ -56,6 +61,7 @@ export class ConfigurationsController {
   }
 
   @Post('generate-matrix')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   generateMatrix(
     @Param('projectId') projectId: string,
     @Body() body: { parameterIds: string[] },
@@ -64,6 +70,7 @@ export class ConfigurationsController {
   }
 
   @Post()
+  @ProjectRoles(...PROJECT_QA_ROLES)
   create(
     @Param('projectId') projectId: string,
     @Body() dto: CreateConfigurationDto,
@@ -72,6 +79,7 @@ export class ConfigurationsController {
   }
 
   @Patch(':id')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   update(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -81,6 +89,7 @@ export class ConfigurationsController {
   }
 
   @Delete(':id')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   remove(@Param('projectId') projectId: string, @Param('id') id: string) {
     return this.configurationsService.remove(projectId, id);
   }

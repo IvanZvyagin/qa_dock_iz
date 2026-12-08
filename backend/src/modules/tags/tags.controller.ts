@@ -2,13 +2,20 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@n
 import { TagsService } from './tags.service';
 import { CreateTagDto } from './dto/create-tag.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { ProjectAccessGuard } from '../../common/guards/project-access.guard';
+import {
+  ProjectRoles,
+  PROJECT_AUTHOR_ROLES,
+  PROJECT_LEAD_ROLES,
+} from '../../common/decorators/project-roles.decorator';
 
 @Controller('api/v1/projects/:projectId/tags')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, ProjectAccessGuard)
 export class TagsController {
   constructor(private readonly tagsService: TagsService) {}
 
   @Post()
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   async create(
     @Param('projectId') projectId: string,
     @Body() dto: CreateTagDto,
@@ -22,6 +29,7 @@ export class TagsController {
   }
 
   @Patch(':id')
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   async update(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -31,6 +39,7 @@ export class TagsController {
   }
 
   @Delete(':id')
+  @ProjectRoles(...PROJECT_LEAD_ROLES)
   async remove(
     @Param('projectId') projectId: string,
     @Param('id') id: string,

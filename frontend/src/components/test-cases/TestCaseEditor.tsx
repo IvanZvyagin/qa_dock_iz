@@ -1062,7 +1062,7 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
                           <div className="flex items-center gap-2">
                             <span
                               className={cn(
-                                'px-2 py-0.5 rounded text-[10px] font-semibold border',
+                                'inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded text-[10px] font-semibold border leading-tight',
                                 getStatusColor(res.status),
                               )}
                             >

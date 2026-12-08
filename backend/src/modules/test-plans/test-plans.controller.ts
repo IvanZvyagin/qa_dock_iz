@@ -13,20 +13,38 @@ import { TestPlansService } from './test-plans.service';
 import { CreateTestPlanDto } from './dto/create-test-plan.dto';
 import { UpdateTestPlanDto } from './dto/update-test-plan.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { ProjectAccessGuard } from '../../common/guards/project-access.guard';
+import {
+  ProjectRoles,
+  PROJECT_AUTHOR_ROLES,
+  PROJECT_LEAD_ROLES,
+  PROJECT_QA_ROLES,
+} from '../../common/decorators/project-roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { TestPointStatus } from '@prisma/client';
 
 @Controller('api/v1/projects/:projectId/test-plans')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, ProjectAccessGuard)
 export class TestPlansController {
   constructor(private readonly testPlansService: TestPlansService) {}
 
   @Post()
+  @ProjectRoles(...PROJECT_QA_ROLES)
   async create(
     @Param('projectId') projectId: string,
     @Body() dto: CreateTestPlanDto,
   ) {
     return this.testPlansService.create(projectId, dto);
+  }
+
+  @Post('import')
+  @ProjectRoles(...PROJECT_QA_ROLES)
+  async importPlan(
+    @Param('projectId') projectId: string,
+    @CurrentUser('id') userId: string,
+    @Body() body: any,
+  ) {
+    return this.testPlansService.importPlan(projectId, userId, body);
   }
 
   @Get()
@@ -43,6 +61,7 @@ export class TestPlansController {
   }
 
   @Patch(':id')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   async update(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -52,6 +71,7 @@ export class TestPlansController {
   }
 
   @Delete(':id')
+  @ProjectRoles(...PROJECT_LEAD_ROLES)
   async remove(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -61,6 +81,7 @@ export class TestPlansController {
   }
 
   @Patch(':id/lock')
+  @ProjectRoles(...PROJECT_LEAD_ROLES)
   async toggleLock(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -70,6 +91,7 @@ export class TestPlansController {
   }
 
   @Post(':id/points/:pointId/sync-version')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   async syncPointVersion(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -81,6 +103,7 @@ export class TestPlansController {
   // --- Suites inside Test Plan ---
 
   @Post(':id/suites')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   async createSuite(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -90,6 +113,7 @@ export class TestPlansController {
   }
 
   @Patch(':id/suites/:suiteId')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   async updateSuite(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -100,6 +124,7 @@ export class TestPlansController {
   }
 
   @Delete(':id/suites/:suiteId')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   async removeSuite(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -111,6 +136,7 @@ export class TestPlansController {
   // --- Test Points ---
 
   @Post(':id/suites/:suiteId/points')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   async addPointsToSuite(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -126,6 +152,7 @@ export class TestPlansController {
   }
 
   @Patch(':id/points/bulk')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   async bulkUpdatePoints(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -141,6 +168,7 @@ export class TestPlansController {
   }
 
   @Post(':id/points/bulk-delete')
+  @ProjectRoles(...PROJECT_QA_ROLES)
   async bulkDeletePoints(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -150,6 +178,7 @@ export class TestPlansController {
   }
 
   @Post(':id/run')
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   async launchRun(
     @Param('projectId') projectId: string,
     @Param('id') id: string,

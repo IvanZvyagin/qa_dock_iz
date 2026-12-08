@@ -1,8 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Folder,
-  FolderOpen,
   Layers,
   Plus,
   Trash2,
@@ -11,7 +10,7 @@ import {
   Inbox,
   ChevronDown,
   ChevronRight,
-  MoreVertical,
+  MoreHorizontal,
   X,
   Star,
 } from 'lucide-react';
@@ -26,6 +25,7 @@ export interface TestSuiteItem {
   name: string;
   description?: string;
   parentId?: string | null;
+  totalCasesCount?: number;
   _count?: {
     testCases: number;
   };
@@ -60,6 +60,7 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
   const [suiteParentId, setSuiteParentId] = useState<string | null>(null);
   const [expandedSuiteIds, setExpandedSuiteIds] = useState<string[]>([]);
   const [activeMenuSuiteId, setActiveMenuSuiteId] = useState<string | null>(null);
+  const initializedProjectRef = useRef<string | null>(null);
 
   // Fetch Suites
   const { data, isLoading } = useQuery<{
@@ -78,6 +79,68 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
   const suites = data?.suites || [];
   const counts = data?.counts || { total: 0, unassigned: 0 };
 
+  // Build maps for children, parent lookup, and accurate recursive case counts
+  const { childrenMap, suiteById, recursiveCountMap } = useMemo(() => {
+    const byId = new Map<string, TestSuiteItem>();
+    const kids = new Map<string, TestSuiteItem[]>();
+
+    for (const s of suites) {
+      byId.set(s.id, s);
+      const key = s.parentId || 'ROOT';
+      const arr = kids.get(key) || [];
+      arr.push(s);
+      kids.set(key, arr);
+    }
+
+    const totalMap = new Map<string, number>();
+    const calcTotal = (id: string, visited = new Set<string>()): number => {
+      if (totalMap.has(id)) return totalMap.get(id)!;
+      if (visited.has(id)) return 0;
+      visited.add(id);
+
+      const node = byId.get(id);
+      if (!node) return 0;
+      if (typeof node.totalCasesCount === 'number') {
+        totalMap.set(id, node.totalCasesCount);
+        return node.totalCasesCount;
+      }
+      let sum = node._count?.testCases || 0;
+      for (const child of kids.get(id) || []) {
+        sum += calcTotal(child.id, visited);
+      }
+      totalMap.set(id, sum);
+      return sum;
+    };
+
+    for (const s of suites) calcTotal(s.id);
+
+    return { childrenMap: kids, suiteById: byId, recursiveCountMap: totalMap };
+  }, [suites]);
+
+  // Auto-expand root and first-level folders on initial project load so hierarchy is visible immediately
+  useEffect(() => {
+    if (!projectId || suites.length === 0) return;
+    if (initializedProjectRef.current === projectId) return;
+    initializedProjectRef.current = projectId;
+
+    const toExpand: string[] = [];
+    for (const s of suites) {
+      const hasKids = (childrenMap.get(s.id) || []).length > 0;
+      if (hasKids && (!s.parentId || !suiteById.get(s.parentId)?.parentId)) {
+        toExpand.push(s.id);
+      }
+    }
+    setExpandedSuiteIds(toExpand);
+  }, [projectId, suites, childrenMap, suiteById]);
+
+  // Close context menu on outside click
+  useEffect(() => {
+    if (!activeMenuSuiteId) return;
+    const onClick = () => setActiveMenuSuiteId(null);
+    window.addEventListener('click', onClick);
+    return () => window.removeEventListener('click', onClick);
+  }, [activeMenuSuiteId]);
+
   const moveCaseToSuite = async (caseId: string, targetSuiteId: string | null) => {
     try {
       await api.patch(`/projects/${projectId}/test-cases/${caseId}`, { suiteId: targetSuiteId });
@@ -89,6 +152,21 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
     }
   };
 
+  const moveSuiteToParent = async (suiteId: string, targetParentId: string | null) => {
+    if (suiteId === targetParentId) return;
+    try {
+      await api.patch(`/projects/${projectId}/suites/${suiteId}`, { parentId: targetParentId });
+      queryClient.invalidateQueries({ queryKey: ['test-suites', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['test-cases', projectId] });
+      if (targetParentId && !expandedSuiteIds.includes(targetParentId)) {
+        setExpandedSuiteIds((prev) => [...prev, targetParentId]);
+      }
+      toast.success('Секция перемещена');
+    } catch (err: any) {
+      toast.error('Ошибка перемещения секции', err.response?.data?.message || err.message);
+    }
+  };
+
   // Create Suite Mutation
   const createMutation = useMutation({
     mutationFn: async (payload: { name: string; description?: string; parentId?: string | null }) => {
@@ -96,6 +174,9 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
     },
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['test-suites', projectId] });
+      if (suiteParentId && !expandedSuiteIds.includes(suiteParentId)) {
+        setExpandedSuiteIds((prev) => [...prev, suiteParentId]);
+      }
       toast.success('Тест-сьют создан', `Папка «${res.data.name}» успешно добавлена`);
       setIsModalOpen(false);
       setSuiteName('');
@@ -109,15 +190,23 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
 
   // Edit Suite Mutation
   const editMutation = useMutation({
-    mutationFn: async ({ id, payload }: { id: string; payload: { name: string; description?: string } }) => {
+    mutationFn: async ({
+      id,
+      payload,
+    }: {
+      id: string;
+      payload: { name: string; description?: string; parentId?: string | null };
+    }) => {
       return api.patch(`/projects/${projectId}/suites/${id}`, payload);
     },
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['test-suites', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['test-cases', projectId] });
       toast.success('Сьют обновлён', `Изменения в «${res.data.name}» сохранены`);
       setIsModalOpen(false);
       setSuiteName('');
       setSuiteDesc('');
+      setSuiteParentId(null);
       setEditingSuiteId(null);
     },
     onError: (err: any) => {
@@ -130,11 +219,11 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
     mutationFn: async (id: string) => {
       return api.delete(`/projects/${projectId}/suites/${id}`);
     },
-    onSuccess: () => {
+    onSuccess: (_res, deletedId) => {
       queryClient.invalidateQueries({ queryKey: ['test-suites', projectId] });
       queryClient.invalidateQueries({ queryKey: ['test-cases', projectId] });
       toast.success('Сьют удалён', 'Тест-кейсы перенесены в общий список');
-      if (selectedSuiteId === editingSuiteId) {
+      if (selectedSuiteId === deletedId) {
         onSelectSuite(null, 'Все тест-кейсы');
       }
       setActiveMenuSuiteId(null);
@@ -146,6 +235,7 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
 
   const handleOpenCreate = (parentId?: string | null) => {
     setModalMode('create');
+    setEditingSuiteId(null);
     setSuiteName('');
     setSuiteDesc('');
     setSuiteParentId(parentId || null);
@@ -158,6 +248,7 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
     setEditingSuiteId(suite.id);
     setSuiteName(suite.name);
     setSuiteDesc(suite.description || '');
+    setSuiteParentId(suite.parentId || null);
     setIsModalOpen(true);
     setActiveMenuSuiteId(null);
   };
@@ -178,6 +269,7 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
         payload: {
           name: suiteName.trim(),
           description: suiteDesc.trim() || undefined,
+          parentId: suiteParentId,
         },
       });
     }
@@ -190,15 +282,62 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
     );
   };
 
-  // Filter suites by search query
-  const filteredSuites = suites.filter((s) =>
-    s.name.toLowerCase().includes(search.toLowerCase()),
-  );
+  // Nested-aware search: keep matching suites AND all their ancestors (and expand ancestors while searching)
+  const { visibleSuiteIds, searchExpandedIds } = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) {
+      return { visibleSuiteIds: null as Set<string> | null, searchExpandedIds: new Set<string>() };
+    }
+    const visible = new Set<string>();
+    const expand = new Set<string>();
 
-  // Group top-level suites and nested children
-  const rootSuites = filteredSuites.filter((s) => !s.parentId);
-  const getChildren = (parentId: string) =>
-    filteredSuites.filter((s) => s.parentId === parentId);
+    const addDescendants = (id: string) => {
+      for (const child of childrenMap.get(id) || []) {
+        if (!visible.has(child.id)) {
+          visible.add(child.id);
+          addDescendants(child.id);
+        }
+      }
+    };
+
+    for (const s of suites) {
+      if (s.name.toLowerCase().includes(q)) {
+        visible.add(s.id);
+        addDescendants(s.id);
+        let curParent = s.parentId;
+        const guard = new Set<string>();
+        while (curParent && !guard.has(curParent)) {
+          guard.add(curParent);
+          visible.add(curParent);
+          expand.add(curParent);
+          curParent = suiteById.get(curParent)?.parentId || null;
+        }
+      }
+    }
+    return { visibleSuiteIds: visible, searchExpandedIds: expand };
+  }, [search, suites, childrenMap, suiteById]);
+
+  // Exclude self and descendants from parent selector when editing a suite
+  const excludedParentIds = useMemo(() => {
+    const set = new Set<string>();
+    if (modalMode !== 'edit' || !editingSuiteId) return set;
+    const walk = (id: string) => {
+      set.add(id);
+      for (const c of childrenMap.get(id) || []) {
+        if (!set.has(c.id)) walk(c.id);
+      }
+    };
+    walk(editingSuiteId);
+    return set;
+  }, [modalMode, editingSuiteId, childrenMap]);
+
+  const getVisibleChildren = (parentKey: string): TestSuiteItem[] => {
+    const list = childrenMap.get(parentKey) || [];
+    if (!visibleSuiteIds) return list;
+    return list.filter((s) => visibleSuiteIds.has(s.id));
+  };
+
+  const rootSuites = getVisibleChildren('ROOT');
 
   if (isCollapsed) {
     return (
@@ -238,7 +377,7 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
           <div className="flex items-center gap-1">
             <button
               onClick={() => handleOpenCreate(null)}
-              title="Создать новую папку"
+              title="Создать новую секцию"
               className="flex items-center gap-1 px-2 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-600 dark:bg-blue-600/15 dark:hover:bg-blue-600/25 dark:text-blue-400 text-[11px] font-medium transition-colors cursor-pointer"
             >
               <Plus className="w-3 h-3" />
@@ -263,8 +402,17 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
             placeholder="Поиск по имени"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-md bg-slate-50 dark:bg-[#181b22] border border-slate-200/80 dark:border-slate-700/70 text-slate-800 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors"
+            className="w-full pl-8 pr-7 py-1.5 text-xs rounded-md bg-slate-50 dark:bg-[#181b22] border border-slate-200/80 dark:border-slate-700/70 text-slate-800 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors"
           />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -281,7 +429,7 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
                 onSelectSuite(null, 'Все тест-кейсы');
               }}
               className={cn(
-                'w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left transition-colors group',
+                'w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-left transition-colors group',
                 caseViewMode === 'all' && selectedSuiteId === null
                   ? 'bg-indigo-50 text-indigo-700 font-semibold dark:bg-indigo-950/40 dark:text-indigo-300'
                   : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50',
@@ -291,12 +439,12 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
                 <Layers className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
                 <span className="truncate">Все тест-кейсы</span>
               </div>
-              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+              <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500 tabular-nums">
                 {counts.total}
               </span>
             </button>
 
-            {/* "Unassigned" node (drop target -> suiteId: null) */}
+            {/* "Unassigned" node (drop target -> suiteId: null / move suite to root) */}
             <button
               onClick={() => {
                 setCaseViewMode('all');
@@ -310,11 +458,16 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
               onDrop={(e) => {
                 e.preventDefault();
                 setDragOverTarget(null);
+                const draggedSuiteId = e.dataTransfer.getData('text/test-suite-id');
+                if (draggedSuiteId) {
+                  moveSuiteToParent(draggedSuiteId, null);
+                  return;
+                }
                 const caseId = e.dataTransfer.getData('text/test-case-id');
                 if (caseId) moveCaseToSuite(caseId, null);
               }}
               className={cn(
-                'w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left transition-colors group',
+                'w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-left transition-colors group',
                 dragOverTarget === 'root'
                   ? 'ring-2 ring-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/50'
                   : caseViewMode === 'all' && selectedSuiteId === 'root'
@@ -326,7 +479,7 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
                 <Inbox className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 <span className="truncate">Без папки</span>
               </div>
-              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+              <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500 tabular-nums">
                 {counts.unassigned}
               </span>
             </button>
@@ -335,7 +488,7 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
             <button
               onClick={() => setCaseViewMode('favorites')}
               className={cn(
-                'w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left transition-colors group',
+                'w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-left transition-colors group',
                 caseViewMode === 'favorites'
                   ? 'bg-amber-50 text-amber-700 font-semibold dark:bg-amber-950/30 dark:text-amber-300'
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50',
@@ -351,7 +504,7 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
             <button
               onClick={() => setCaseViewMode('trash')}
               className={cn(
-                'w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left transition-colors group',
+                'w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-left transition-colors group',
                 caseViewMode === 'trash'
                   ? 'bg-rose-50 text-rose-700 font-semibold dark:bg-rose-950/30 dark:text-rose-300'
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50',
@@ -363,121 +516,195 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
               </div>
             </button>
 
-            <div className="pt-1.5 pb-0.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              Папки проекта
+            <div className="pt-2 pb-1 px-2 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              <span>Структура секций</span>
+              {suites.some((s) => (childrenMap.get(s.id) || []).length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const parentIds = suites
+                      .filter((s) => (childrenMap.get(s.id) || []).length > 0)
+                      .map((s) => s.id);
+                    setExpandedSuiteIds((prev) =>
+                      prev.length >= parentIds.length ? [] : parentIds,
+                    );
+                  }}
+                  className="normal-case font-normal text-[10px] text-slate-400 hover:text-indigo-400 cursor-pointer"
+                >
+                  {expandedSuiteIds.length > 0 ? 'Свернуть все' : 'Развернуть все'}
+                </button>
+              )}
             </div>
 
-            {/* Suites Tree List (Recursive unlimited nesting) */}
+            {/* Recursive Test IT-style Section Tree */}
             {rootSuites.length === 0 ? (
               <div className="p-4 text-center text-[11px] text-slate-400 italic">
-                {search ? 'Папки не найдены' : 'Папок пока нет. Нажмите «+ Папка», чтобы сгруппировать тесты.'}
+                {search ? 'Секции не найдены' : 'Секций пока нет. Нажмите «+ Папка», чтобы сгруппировать тесты.'}
               </div>
             ) : (
               (() => {
-                const renderSuiteNode = (suite: TestSuiteItem, depth: number, pathPrefix: string): React.ReactNode => {
-                  const isSelected = selectedSuiteId === suite.id;
-                  const children = getChildren(suite.id);
-                  const hasChildren = children.length > 0;
-                  const isExpanded = expandedSuiteIds.includes(suite.id);
+                const renderSuiteNode = (
+                  suite: TestSuiteItem,
+                  depth: number,
+                  pathPrefix: string,
+                ): React.ReactNode => {
+                  const isSelected = caseViewMode === 'all' && selectedSuiteId === suite.id;
+                  const children = getVisibleChildren(suite.id);
+                  const hasChildren = (childrenMap.get(suite.id) || []).length > 0;
+                  const isExpanded =
+                    expandedSuiteIds.includes(suite.id) || searchExpandedIds.has(suite.id);
                   const fullPath = pathPrefix ? `${pathPrefix} / ${suite.name}` : suite.name;
+                  const directCount = suite._count?.testCases || 0;
+                  const totalCount = recursiveCountMap.get(suite.id) ?? directCount;
 
                   return (
-                    <div key={suite.id} className="space-y-0.5">
+                    <div key={suite.id} className="select-none">
                       <div
+                        draggable
+                        onDragStart={(e) => {
+                          e.stopPropagation();
+                          e.dataTransfer.setData('text/test-suite-id', suite.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                        }}
                         onClick={() => {
                           setCaseViewMode('all');
                           onSelectSuite(suite.id, fullPath);
                         }}
                         onDragOver={(e) => {
                           e.preventDefault();
+                          e.stopPropagation();
                           setDragOverTarget(suite.id);
                         }}
                         onDragLeave={() => setDragOverTarget(null)}
                         onDrop={(e) => {
                           e.preventDefault();
+                          e.stopPropagation();
                           setDragOverTarget(null);
+                          const draggedSuiteId = e.dataTransfer.getData('text/test-suite-id');
+                          if (draggedSuiteId && draggedSuiteId !== suite.id) {
+                            moveSuiteToParent(draggedSuiteId, suite.id);
+                            return;
+                          }
                           const caseId = e.dataTransfer.getData('text/test-case-id');
                           if (caseId) moveCaseToSuite(caseId, suite.id);
                         }}
-                        style={{ paddingLeft: `${8 + depth * 14}px` }}
                         className={cn(
-                          'flex items-center justify-between pr-2 py-1.5 rounded-lg cursor-pointer transition-colors group relative',
+                          'flex items-center justify-between gap-1 px-2 py-1.5 rounded-md cursor-pointer transition-colors group relative',
                           dragOverTarget === suite.id
                             ? 'ring-2 ring-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/50'
-                            : caseViewMode === 'all' && isSelected
-                            ? 'bg-indigo-50 text-indigo-700 font-semibold dark:bg-indigo-950/40 dark:text-indigo-300'
-                            : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50',
+                            : isSelected
+                            ? 'bg-indigo-50 text-indigo-700 font-semibold dark:bg-indigo-500/15 dark:text-indigo-200'
+                            : depth === 0
+                            ? 'text-slate-800 dark:text-slate-100 font-medium hover:bg-slate-100/80 dark:hover:bg-slate-800/60'
+                            : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-slate-800/50',
                         )}
                       >
-                        <div className="flex items-center gap-1.5 overflow-hidden">
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
                           {hasChildren ? (
                             <button
                               type="button"
                               onClick={(e) => toggleExpand(suite.id, e)}
-                              className="p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                              className="w-4 h-4 flex items-center justify-center rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
                             >
                               {isExpanded ? (
-                                <ChevronDown className="w-3 h-3" />
+                                <ChevronDown className="w-3.5 h-3.5" />
                               ) : (
-                                <ChevronRight className="w-3 h-3" />
+                                <ChevronRight className="w-3.5 h-3.5" />
                               )}
                             </button>
                           ) : (
-                            <span className="w-3 shrink-0" />
+                            <span className="w-4 h-4 flex items-center justify-center shrink-0">
+                              <span
+                                className={cn(
+                                  'w-1.5 h-1.5 rounded-full transition-colors',
+                                  isSelected
+                                    ? 'bg-indigo-500'
+                                    : 'bg-slate-400/70 dark:bg-slate-500',
+                                )}
+                              />
+                            </span>
                           )}
 
-                          {isSelected || isExpanded ? (
-                            <FolderOpen className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                          ) : (
-                            <Folder className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          )}
-
-                          <span className="truncate">{suite.name}</span>
+                          <span className="truncate leading-snug" title={suite.name}>
+                            {suite.name}
+                          </span>
                         </div>
 
-                        <div className="flex items-center gap-1 shrink-0">
-                          <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
-                            {suite._count?.testCases || 0}
-                          </span>
-
-                          <div className="opacity-0 group-hover:opacity-100 transition-opacity">
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          {/* Hover quick actions like Test IT: ... and + */}
+                          <div className="hidden group-hover:flex items-center gap-0.5 mr-0.5">
                             <button
                               type="button"
+                              title="Действия"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setActiveMenuSuiteId(activeMenuSuiteId === suite.id ? null : suite.id);
                               }}
-                              className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                              className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-slate-700/70"
                             >
-                              <MoreVertical className="w-3 h-3" />
+                              <MoreHorizontal className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Добавить подсекцию"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenCreate(suite.id);
+                              }}
+                              className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-slate-700/70"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
                             </button>
                           </div>
+
+                          {/* Accurate recursive counter (direct + all nested subfolders) */}
+                          {totalCount > 0 && (
+                            <span
+                              title={
+                                hasChildren
+                                  ? `В этой секции: ${directCount}, всего с вложенными: ${totalCount}`
+                                  : `Тест-кейсов: ${totalCount}`
+                              }
+                              className={cn(
+                                'text-[11px] font-mono tabular-nums px-1',
+                                isSelected
+                                  ? 'text-indigo-600 dark:text-indigo-300'
+                                  : 'text-slate-400 dark:text-slate-500',
+                              )}
+                            >
+                              {totalCount}
+                            </span>
+                          )}
                         </div>
 
                         {activeMenuSuiteId === suite.id && (
                           <div
                             onClick={(e) => e.stopPropagation()}
-                            className="absolute right-1 top-full mt-1 w-32 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl z-50 py-1"
+                            className="absolute right-1 top-full mt-1 w-36 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl z-50 py-1"
                           >
                             <button
                               onClick={() => handleOpenCreate(suite.id)}
-                              className="w-full flex items-center gap-1.5 px-2.5 py-1 text-[11px] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                              className="w-full flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                             >
-                              <Plus className="w-3 h-3" /> Подпапка
+                              <Plus className="w-3 h-3" /> Подсекция
                             </button>
                             <button
                               onClick={() => handleOpenEdit(suite)}
-                              className="w-full flex items-center gap-1.5 px-2.5 py-1 text-[11px] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                              className="w-full flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                             >
                               <Edit2 className="w-3 h-3" /> Изменить
                             </button>
                             <button
                               onClick={() => {
-                                if (confirm(`Удалить папку «${suite.name}»? Тест-кейсы не удалятся, а перейдут в общий список.`)) {
+                                if (
+                                  confirm(
+                                    `Удалить секцию «${suite.name}»? Тест-кейсы не удалятся, а перейдут в общий список.`,
+                                  )
+                                ) {
                                   deleteMutation.mutate(suite.id);
                                 }
                               }}
-                              className="w-full flex items-center gap-1.5 px-2.5 py-1 text-[11px] text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                              className="w-full flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
                             >
                               <Trash2 className="w-3 h-3" /> Удалить
                             </button>
@@ -485,8 +712,8 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
                         )}
                       </div>
 
-                      {hasChildren && isExpanded && (
-                        <div className="space-y-0.5">
+                      {hasChildren && isExpanded && children.length > 0 && (
+                        <div className="ml-3.5 pl-2 border-l border-slate-200/80 dark:border-slate-800/80 space-y-0.5 mt-0.5">
                           {children.map((child) => renderSuiteNode(child, depth + 1, fullPath))}
                         </div>
                       )}
@@ -507,7 +734,7 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
           <div className="bg-white dark:bg-[#0c101c] border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-sm p-5 space-y-3 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2">
               <h4 className="text-xs font-semibold text-slate-900 dark:text-white">
-                {modalMode === 'create' ? 'Новая папка тест-сьюта' : 'Редактировать папку'}
+                {modalMode === 'create' ? 'Новая секция' : 'Редактировать секцию'}
               </h4>
               <button
                 onClick={() => setIsModalOpen(false)}
@@ -520,16 +747,36 @@ export const SuiteTree: React.FC<SuiteTreeProps> = ({
             <form onSubmit={handleSaveModal} className="space-y-3">
               <div>
                 <label className="text-xs font-medium text-slate-700 dark:text-slate-300 block mb-1">
-                  Название сьюта / папки <span className="text-rose-500">*</span>
+                  Название секции <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="например, Авторизация или Оплата"
+                  placeholder="например, Авторизация или Ролевая модель"
                   value={suiteName}
                   onChange={(e) => setSuiteName(e.target.value)}
                   className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
                 />
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-slate-700 dark:text-slate-300 block mb-1">
+                  Родительская секция
+                </label>
+                <select
+                  value={suiteParentId || ''}
+                  onChange={(e) => setSuiteParentId(e.target.value || null)}
+                  className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                >
+                  <option value="">Корневой уровень</option>
+                  {suites
+                    .filter((s) => !excludedParentIds.has(s.id))
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                </select>
               </div>
 
               <div>

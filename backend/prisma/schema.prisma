@@ -58,6 +58,7 @@ enum TestRunStatus {
 }
 
 enum TestResultStatus {
+  NOT_STARTED
   PASSED
   FAILED
   SKIPPED
@@ -175,7 +176,7 @@ model TestSuite {
 
 model TestCase {
   id             String         @id @default(uuid())
-  numericId      Int?           @unique @map("numeric_id")
+  numericId      Int?           @map("numeric_id")
   version        Int            @default(1)
   projectId      String         @map("project_id")
   suiteId        String?        @map("suite_id")
@@ -214,6 +215,7 @@ model TestCase {
   comments       Comment[]
   autoTests      AutoTest[]
 
+  @@unique([projectId, numericId])
   @@index([projectId, suiteId])
   @@index([projectId, automationId])
   @@index([projectId, status])
@@ -401,7 +403,7 @@ model TestResult {
   testRunId     String           @map("test_run_id")
   testCaseId    String           @map("test_case_id")
   testPointId   String?          @map("test_point_id")
-  status        TestResultStatus @default(BLOCKED)
+  status        TestResultStatus @default(NOT_STARTED)
   actualResult  String?          @map("actual_result")
   executionTime Float?           @map("execution_time") // in seconds (supports fractional values from JUnit XML)
   errorLogs     String?          @map("error_logs")

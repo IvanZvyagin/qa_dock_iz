@@ -1,5 +1,5 @@
-import React, { useState, useMemo } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Plus,
   Search,
@@ -9,8 +9,8 @@ import {
   CheckSquare,
   Square,
   FileEdit,
-  ChevronLeft,
-  ChevronRight,
+  Loader2,
+  ArrowUp,
   Sparkles,
   Folder,
   FolderTree,
@@ -78,9 +78,10 @@ export const TestCaseGrid: React.FC = () => {
   const [sharedFilter, setSharedFilter] = useState('');
   const [tagFilter, setTagFilter] = useState('');
   const [withoutLinksFilter, setWithoutLinksFilter] = useState(false);
-  const [page, setPage] = useState(1);
   const [sortBy, setSortBy] = useState('createdAt');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
 
   const handleSort = (field: string) => {
     if (groupBy && groupBy !== 'suite') return; // Test IT rule: sorting disabled when grouped by non-section attributes
@@ -90,7 +91,6 @@ export const TestCaseGrid: React.FC = () => {
       setSortBy(field);
       setSortOrder('asc');
     }
-    setPage(1);
   };
 
   // Test IT Toolbar state
@@ -142,8 +142,15 @@ export const TestCaseGrid: React.FC = () => {
     enabled: !!currentProject?.id,
   });
 
-  // Fetch Test Cases
-  const { data, isLoading } = useQuery({
+  // Fetch Test Cases (Infinite Scroll)
+  const PAGE_SIZE = 50;
+  const {
+    data,
+    isLoading,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useInfiniteQuery({
     queryKey: [
       'test-cases',
       currentProject?.id,
@@ -157,12 +164,14 @@ export const TestCaseGrid: React.FC = () => {
       sharedFilter,
       tagFilter,
       withoutLinksFilter,
-      page,
       sortBy,
       sortOrder,
     ],
-    queryFn: async () => {
-      if (!currentProject?.id) return { items: [], pagination: { total: 0, totalPages: 1 } };
+    initialPageParam: 1,
+    queryFn: async ({ pageParam }) => {
+      if (!currentProject?.id) {
+        return { items: [], pagination: { total: 0, page: 1, limit: PAGE_SIZE, totalPages: 1 } };
+      }
       const params = new URLSearchParams();
       if (caseViewMode === 'favorites') params.append('isFavorite', 'true');
       if (caseViewMode === 'trash') params.append('trashed', 'true');
@@ -175,16 +184,61 @@ export const TestCaseGrid: React.FC = () => {
       if (sharedFilter) params.append('isShared', sharedFilter);
       if (tagFilter) params.append('tagId', tagFilter);
       if (withoutLinksFilter) params.append('withoutLinks', 'true');
-      params.append('page', page.toString());
-      params.append('limit', '25');
+      params.append('page', String(pageParam));
+      params.append('limit', String(PAGE_SIZE));
       params.append('sortBy', sortBy);
       params.append('sortOrder', sortOrder);
 
       const res = await api.get(`/projects/${currentProject.id}/test-cases?${params.toString()}`);
       return res.data;
     },
+    getNextPageParam: (lastPage: any) => {
+      const pag = lastPage?.pagination;
+      if (!pag) return undefined;
+      return pag.page < pag.totalPages ? pag.page + 1 : undefined;
+    },
     enabled: !!currentProject?.id,
   });
+
+  // Reset scroll to top when filters / suite / sorting change
+  useEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [
+    currentProject?.id,
+    selectedSuiteId,
+    caseViewMode,
+    search,
+    priorityFilter,
+    statusFilter,
+    workItemTypeFilter,
+    automationFilter,
+    sharedFilter,
+    tagFilter,
+    withoutLinksFilter,
+    sortBy,
+    sortOrder,
+  ]);
+
+  // IntersectionObserver for automatic infinite loading
+  useEffect(() => {
+    const sentinel = loadMoreRef.current;
+    const root = scrollContainerRef.current;
+    if (!sentinel || !root || !hasNextPage) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && hasNextPage && !isFetchingNextPage) {
+          fetchNextPage();
+        }
+      },
+      { root, rootMargin: '250px 0px' },
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage, data?.pages?.length]);
 
   // Bulk Action Mutation
   const bulkMutation = useMutation({
@@ -301,8 +355,22 @@ export const TestCaseGrid: React.FC = () => {
     },
   });
 
-  const items = data?.items || [];
-  const pagination = data?.pagination || { total: 0, totalPages: 1, page: 1 };
+  const items = useMemo(() => {
+    const pages = data?.pages || [];
+    const seen = new Set<string>();
+    const flattened: any[] = [];
+    for (const p of pages) {
+      for (const tc of p?.items || []) {
+        if (!seen.has(tc.id)) {
+          seen.add(tc.id);
+          flattened.push(tc);
+        }
+      }
+    }
+    return flattened;
+  }, [data]);
+
+  const pagination = data?.pages?.[0]?.pagination || { total: 0, totalPages: 1, page: 1 };
 
   const activeFilterCount = [
     search,
@@ -350,7 +418,6 @@ export const TestCaseGrid: React.FC = () => {
         setSelectedSuiteName(found?.name || 'Секция');
       }
     }
-    setPage(1);
   };
 
   const handleResetFilters = () => {
@@ -364,7 +431,6 @@ export const TestCaseGrid: React.FC = () => {
     setWithoutLinksFilter(false);
     setSelectedSuiteId(null);
     setSelectedSuiteName('Все тест-кейсы');
-    setPage(1);
   };
 
   const groupedItems = useMemo(() => {
@@ -413,7 +479,6 @@ export const TestCaseGrid: React.FC = () => {
             onSelectSuite={(id, name) => {
               setSelectedSuiteId(id);
               setSelectedSuiteName(name || 'Все тест-кейсы');
-              setPage(1);
             }}
             isCollapsed={isTreeCollapsed}
             onToggleCollapse={() => setIsTreeCollapsed(!isTreeCollapsed)}
@@ -438,7 +503,7 @@ export const TestCaseGrid: React.FC = () => {
             <button
               onClick={() => setIsImportExportOpen(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-[#1b1e24] dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded text-xs font-medium transition-colors cursor-pointer"
-              title="Импорт из Test IT (CSV/JSON) и Экспорт"
+              title="Импорт из Test IT (XLSX/CSV/JSON) и Экспорт"
             >
               <Upload className="w-3.5 h-3.5" />
               <span>Импорт / Экспорт</span>
@@ -452,7 +517,6 @@ export const TestCaseGrid: React.FC = () => {
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value);
-                  setPage(1);
                 }}
                 className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-[#1b1e24] border border-slate-200 dark:border-slate-700/80 rounded text-xs text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-blue-500"
               />
@@ -466,7 +530,6 @@ export const TestCaseGrid: React.FC = () => {
                   onClick={() => {
                     setSelectedSuiteId(null);
                     setSelectedSuiteName('Все тест-кейсы');
-                    setPage(1);
                   }}
                   className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
                   title="Сбросить секцию"
@@ -560,7 +623,6 @@ export const TestCaseGrid: React.FC = () => {
                               setSharedFilter(c.sharedFilter || '');
                               setTagFilter(c.tagFilter || '');
                               setWithoutLinksFilter(Boolean(c.withoutLinksFilter));
-                              setPage(1);
                               setIsSavedFiltersOpen(false);
                             }}
                             className="text-left text-xs text-slate-700 dark:text-slate-200 hover:text-indigo-500 truncate flex-1"
@@ -724,7 +786,7 @@ export const TestCaseGrid: React.FC = () => {
         )}
 
         {/* Dense Test IT Data Table */}
-        <div className="flex-1 overflow-auto">
+        <div ref={scrollContainerRef} className="flex-1 overflow-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-[#181b20] border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 font-medium text-[11px]">
               <tr>
@@ -770,7 +832,7 @@ export const TestCaseGrid: React.FC = () => {
                 {visibleColumns.status && (
                   <th
                     onClick={() => handleSort('status')}
-                    className="px-3 py-2.5 w-28 cursor-pointer hover:text-slate-800 dark:hover:text-slate-200 select-none"
+                    className="px-3 py-2.5 w-40 whitespace-nowrap cursor-pointer hover:text-slate-800 dark:hover:text-slate-200 select-none"
                   >
                     Статус {sortBy === 'status' ? (sortOrder === 'asc' ? '↑' : '↓') : ''}
                   </th>
@@ -859,7 +921,7 @@ export const TestCaseGrid: React.FC = () => {
                             <td className="px-3 py-2">
                               <span
                                 className={cn(
-                                  'px-2 py-0.5 rounded text-[10px] font-semibold border uppercase',
+                                  'inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded text-[10px] font-semibold border uppercase leading-tight',
                                   getPriorityColor(tc.priority),
                                 )}
                               >
@@ -901,7 +963,6 @@ export const TestCaseGrid: React.FC = () => {
                                     e.stopPropagation();
                                     setSelectedSuiteId(tc.suite.id);
                                     setSelectedSuiteName(tc.suite.name);
-                                    setPage(1);
                                   }}
                                   className="text-slate-700 dark:text-slate-300 hover:text-blue-500 truncate block max-w-[130px]"
                                   title={tc.suite.name}
@@ -918,7 +979,7 @@ export const TestCaseGrid: React.FC = () => {
                             <td className="px-3 py-2 font-mono text-[11px] text-slate-500 dark:text-slate-400">
                               {tc.numericId
                                 ? String(tc.numericId).padStart(6, '0')
-                                : String(100001 + idx + (page - 1) * 25)}
+                                : String(100001 + idx)}
                             </td>
                           )}
 
@@ -951,7 +1012,7 @@ export const TestCaseGrid: React.FC = () => {
                             <td className="px-3 py-2">
                               <span
                                 className={cn(
-                                  'px-2 py-0.5 rounded text-[10px] font-semibold border',
+                                  'inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded text-[10px] font-semibold border leading-tight',
                                   getStatusColor(tc.status),
                                 )}
                               >
@@ -1052,34 +1113,54 @@ export const TestCaseGrid: React.FC = () => {
               )}
             </tbody>
           </table>
+
+          {/* Infinite Scroll Sentinel */}
+          <div ref={loadMoreRef} className="py-3 flex items-center justify-center">
+            {isFetchingNextPage && (
+              <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500" />
+                <span>Загрузка тест-кейсов...</span>
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Pagination Footer */}
+        {/* Status Footer */}
         <div className="px-4 py-2 border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-[#111318] flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 shrink-0">
           <div>
-            Показано <span className="text-slate-900 dark:text-slate-200 font-semibold">{items.length}</span> из{' '}
+            Загружено <span className="text-slate-900 dark:text-slate-200 font-semibold">{items.length}</span> из{' '}
             <span className="text-slate-900 dark:text-slate-200 font-semibold">{pagination.total}</span>
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              disabled={page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="p-1 rounded bg-white dark:bg-[#1b1e24] border border-slate-200 dark:border-slate-700 disabled:opacity-30 cursor-pointer"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-            </button>
-            <span>
-              Страница <span className="text-slate-900 dark:text-slate-200 font-semibold">{page}</span> из{' '}
-              <span className="text-slate-900 dark:text-slate-200 font-semibold">{pagination.totalPages || 1}</span>
-            </span>
-            <button
-              disabled={page >= pagination.totalPages}
-              onClick={() => setPage((p) => p + 1)}
-              className="p-1 rounded bg-white dark:bg-[#1b1e24] border border-slate-200 dark:border-slate-700 disabled:opacity-30 cursor-pointer"
-            >
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
+            {isFetchingNextPage ? (
+              <span className="inline-flex items-center gap-1.5 text-blue-500">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                Подгружаем...
+              </span>
+            ) : hasNextPage ? (
+              <button
+                type="button"
+                onClick={() => fetchNextPage()}
+                className="px-2.5 py-1 rounded bg-white dark:bg-[#1b1e24] border border-slate-200 dark:border-slate-700 hover:border-blue-500 text-slate-700 dark:text-slate-200 text-[11px] font-medium cursor-pointer transition-colors"
+              >
+                Загрузить ещё
+              </button>
+            ) : items.length > 0 ? (
+              <span className="text-[11px] text-slate-400">Все тест-кейсы загружены</span>
+            ) : null}
+
+            {items.length > PAGE_SIZE && (
+              <button
+                type="button"
+                onClick={() => scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white dark:bg-[#1b1e24] border border-slate-200 dark:border-slate-700 hover:border-blue-500 text-slate-600 dark:text-slate-300 text-[11px] cursor-pointer transition-colors"
+                title="Прокрутить наверх"
+              >
+                <ArrowUp className="w-3 h-3" />
+                Наверх
+              </button>
+            )}
           </div>
         </div>
       </div>

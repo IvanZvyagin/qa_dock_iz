@@ -1,9 +1,11 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
-import { AuthGuard } from '@nestjs/passport';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { ProjectAccessGuard } from '../../common/guards/project-access.guard';
+import { ProjectRoles, PROJECT_AUTHOR_ROLES } from '../../common/decorators/project-roles.decorator';
 import { DashboardsService } from './dashboards.service';
 
 @Controller('api/v1/projects/:projectId/dashboards')
-@UseGuards(AuthGuard('jwt'))
+@UseGuards(JwtAuthGuard, ProjectAccessGuard)
 export class DashboardsController {
   constructor(private readonly dashboardsService: DashboardsService) {}
 
@@ -13,11 +15,13 @@ export class DashboardsController {
   }
 
   @Post()
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   create(@Param('projectId') projectId: string, @Req() req: any, @Body() body: any) {
     return this.dashboardsService.create(projectId, req.user.id, body);
   }
 
   @Patch(':id')
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   update(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -28,11 +32,13 @@ export class DashboardsController {
   }
 
   @Delete(':id')
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   remove(@Param('projectId') projectId: string, @Param('id') id: string, @Req() req: any) {
     return this.dashboardsService.remove(projectId, id, req.user.id, req.user.role);
   }
 
   @Post(':id/widgets')
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   addWidget(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -42,6 +48,7 @@ export class DashboardsController {
   }
 
   @Patch(':id/widgets/:widgetId')
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   updateWidget(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
@@ -52,6 +59,7 @@ export class DashboardsController {
   }
 
   @Delete(':id/widgets/:widgetId')
+  @ProjectRoles(...PROJECT_AUTHOR_ROLES)
   removeWidget(
     @Param('projectId') projectId: string,
     @Param('id') id: string,

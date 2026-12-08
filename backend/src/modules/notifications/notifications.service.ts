@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertSafeOutboundUrl } from '../../common/utils/url-safety';
 
 @Injectable()
 export class NotificationsService {
@@ -101,6 +102,12 @@ export class NotificationsService {
       };
 
       for (const wh of matching) {
+        try {
+          assertSafeOutboundUrl(wh.url);
+        } catch (err: any) {
+          this.logger.warn(`Blocked unsafe webhook URL for ${wh.name}: ${err.message}`);
+          continue;
+        }
         let bodyStr = JSON.stringify(bodyObj);
         if (wh.url.includes('hooks.slack.com')) {
           bodyStr = JSON.stringify({

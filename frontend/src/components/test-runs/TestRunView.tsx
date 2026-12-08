@@ -197,7 +197,7 @@ export const TestRunView: React.FC = () => {
 
       if (runDetails?.testResults) {
         const nextResult = runDetails.testResults.find(
-          (r: any) => r.id !== selectedResultId && r.status === 'BLOCKED',
+          (r: any) => r.id !== selectedResultId && r.status === 'NOT_STARTED',
         );
         if (nextResult) {
           setSelectedResultId(nextResult.id);
@@ -333,9 +333,10 @@ export const TestRunView: React.FC = () => {
 
   // If viewing active run execution screen
   if (activeRunId && runDetails) {
-    const stats = runDetails.stats || { total: 0, passed: 0, failed: 0, blocked: 0, skipped: 0 };
+    const stats = runDetails.stats || { total: 0, passed: 0, failed: 0, blocked: 0, skipped: 0, notStarted: 0 };
     const passedPct = stats.total > 0 ? (stats.passed / stats.total) * 100 : 0;
     const failedPct = stats.total > 0 ? (stats.failed / stats.total) * 100 : 0;
+    const blockedPct = stats.total > 0 ? (stats.blocked / stats.total) * 100 : 0;
     const skippedPct = stats.total > 0 ? (stats.skipped / stats.total) * 100 : 0;
 
     return (
@@ -367,9 +368,12 @@ export const TestRunView: React.FC = () => {
                 <XCircle className="w-3.5 h-3.5" />
                 <span>{stats.failed} Пров.</span>
               </div>
+              <div className="flex items-center gap-1 text-orange-600 dark:text-orange-400 font-semibold">
+                <span>{stats.blocked} Забл.</span>
+              </div>
               <div className="flex items-center gap-1 text-slate-500 dark:text-slate-400 font-semibold">
                 <Clock className="w-3.5 h-3.5" />
-                <span>{stats.blocked} В ож.</span>
+                <span>{stats.notStarted ?? 0} В ож.</span>
               </div>
               <div className="text-slate-800 dark:text-slate-200 font-mono font-bold px-2 py-0.5 bg-slate-100 dark:bg-slate-800 rounded">
                 Успешность: {stats.passRate}
@@ -401,6 +405,11 @@ export const TestRunView: React.FC = () => {
               className="bg-rose-500 transition-all duration-300"
               style={{ width: `${failedPct}%` }}
               title={`Провалено: ${stats.failed}`}
+            />
+            <div
+              className="bg-orange-500 transition-all duration-300"
+              style={{ width: `${blockedPct}%` }}
+              title={`Заблокировано: ${stats.blocked}`}
             />
             <div
               className="bg-amber-500 transition-all duration-300"
@@ -452,7 +461,7 @@ export const TestRunView: React.FC = () => {
 
                     <span
                       className={cn(
-                        'px-1.5 py-0.2 rounded-full text-[10px] font-semibold border uppercase tracking-wider shrink-0',
+                        'inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-semibold border uppercase tracking-wider shrink-0 leading-tight',
                         getStatusColor(res.status),
                       )}
                     >
@@ -472,7 +481,7 @@ export const TestRunView: React.FC = () => {
                 <div className="flex items-center gap-1.5">
                   <span
                     className={cn(
-                      'px-1.5 py-0.2 rounded-full text-[10px] font-semibold border uppercase tracking-wider',
+                      'inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-semibold border uppercase tracking-wider leading-tight',
                       getPriorityColor(selectedResult.testCase?.priority),
                     )}
                   >
@@ -917,7 +926,7 @@ export const TestRunView: React.FC = () => {
           </div>
         ) : (
           runs.map((run: any) => {
-            const stats = run.stats || { total: 0, passed: 0, failed: 0, blocked: 0, skipped: 0 };
+            const stats = run.stats || { total: 0, passed: 0, failed: 0, blocked: 0, skipped: 0, notStarted: 0 };
             const passPct = stats.total > 0 ? (stats.passed / stats.total) * 100 : 0;
 
             return (
@@ -979,7 +988,10 @@ export const TestRunView: React.FC = () => {
                   <div className="flex items-center gap-2.5">
                     <span className="text-emerald-600 dark:text-emerald-400 font-medium">{stats.passed} Усп.</span>
                     <span className="text-rose-600 dark:text-rose-400 font-medium">{stats.failed} Пров.</span>
-                    <span>{stats.blocked} В ож.</span>
+                    {stats.blocked > 0 && (
+                      <span className="text-orange-600 dark:text-orange-400 font-medium">{stats.blocked} Забл.</span>
+                    )}
+                    <span>{stats.notStarted ?? 0} В ож.</span>
                   </div>
                   <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 group-hover:translate-x-0.5 transition-transform" />
                 </div>

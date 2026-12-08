@@ -51,11 +51,16 @@ RUN npm install --omit=dev && \
 # Copy compiled JavaScript from builder stage
 COPY --from=builder /app/dist ./dist
 
-# Create startup script that pushes migrations and starts the app
+# Create startup script that applies migrations safely without data loss
 RUN echo '#!/bin/sh' > /app/docker-entrypoint.sh && \
     echo 'set -e' >> /app/docker-entrypoint.sh && \
-    echo 'echo "==> Running Prisma db push to sync schema..."' >> /app/docker-entrypoint.sh && \
-    echo 'npx prisma db push --skip-generate --accept-data-loss' >> /app/docker-entrypoint.sh && \
+    echo 'if [ -d "/app/prisma/migrations" ] && [ "$(ls -A /app/prisma/migrations 2>/dev/null)" ]; then' >> /app/docker-entrypoint.sh && \
+    echo '  echo "==> Running Prisma migrate deploy..."' >> /app/docker-entrypoint.sh && \
+    echo '  npx prisma migrate deploy' >> /app/docker-entrypoint.sh && \
+    echo 'else' >> /app/docker-entrypoint.sh && \
+    echo '  echo "==> Running safe Prisma db push (without --accept-data-loss)..."' >> /app/docker-entrypoint.sh && \
+    echo '  npx prisma db push --skip-generate' >> /app/docker-entrypoint.sh && \
+    echo 'fi' >> /app/docker-entrypoint.sh && \
     echo 'echo "==> Starting NestJS application..."' >> /app/docker-entrypoint.sh && \
     echo 'exec node dist/main.js' >> /app/docker-entrypoint.sh && \
     chmod +x /app/docker-entrypoint.sh

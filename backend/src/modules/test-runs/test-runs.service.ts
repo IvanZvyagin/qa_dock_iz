@@ -42,7 +42,7 @@ export class TestRunsService {
         testResults: {
           create: caseIds.map((testCaseId) => ({
             testCaseId,
-            status: TestResultStatus.BLOCKED, // initial state before execution
+            status: TestResultStatus.NOT_STARTED, // initial state before execution
           })),
         },
       },
@@ -80,6 +80,7 @@ export class TestRunsService {
       const failed = run.testResults.filter((r) => r.status === 'FAILED').length;
       const skipped = run.testResults.filter((r) => r.status === 'SKIPPED').length;
       const blocked = run.testResults.filter((r) => r.status === 'BLOCKED').length;
+      const notStarted = run.testResults.filter((r) => r.status === 'NOT_STARTED').length;
 
       return {
         ...run,
@@ -89,6 +90,7 @@ export class TestRunsService {
           failed,
           skipped,
           blocked,
+          notStarted,
           passRate: total > 0 ? `${((passed / total) * 100).toFixed(1)}%` : '0%',
         },
       };
@@ -135,6 +137,7 @@ export class TestRunsService {
     const failed = run.testResults.filter((r) => r.status === 'FAILED').length;
     const skipped = run.testResults.filter((r) => r.status === 'SKIPPED').length;
     const blocked = run.testResults.filter((r) => r.status === 'BLOCKED').length;
+    const notStarted = run.testResults.filter((r) => r.status === 'NOT_STARTED').length;
 
     return {
       ...run,
@@ -144,6 +147,7 @@ export class TestRunsService {
         failed,
         skipped,
         blocked,
+        notStarted,
         passRate: total > 0 ? `${((passed / total) * 100).toFixed(1)}%` : '0%',
       },
     };
@@ -151,6 +155,14 @@ export class TestRunsService {
 
   async updateResult(projectId: string, runId: string, resultId: string, dto: UpdateTestResultDto) {
     await this.findOne(projectId, runId);
+
+    const existing = await this.prisma.testResult.findFirst({
+      where: { id: resultId, testRunId: runId },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new NotFoundException(`Test result ${resultId} not found in run ${runId}`);
+    }
 
     const updated = await this.prisma.testResult.update({
       where: { id: resultId },
@@ -181,9 +193,9 @@ export class TestRunsService {
       });
     }
 
-    // Check if all results are executed, update testRun status to COMPLETED
+    // Check if all results are executed (none remain NOT_STARTED), update testRun status to COMPLETED
     const remaining = await this.prisma.testResult.count({
-      where: { testRunId: runId, status: TestResultStatus.BLOCKED },
+      where: { testRunId: runId, status: TestResultStatus.NOT_STARTED },
     });
 
     if (remaining === 0) {
@@ -245,7 +257,7 @@ export class TestRunsService {
     }
 
     const remaining = await this.prisma.testResult.count({
-      where: { testRunId: runId, status: TestResultStatus.BLOCKED },
+      where: { testRunId: runId, status: TestResultStatus.NOT_STARTED },
     });
     if (remaining === 0) {
       const completedRun = await this.prisma.testRun.update({

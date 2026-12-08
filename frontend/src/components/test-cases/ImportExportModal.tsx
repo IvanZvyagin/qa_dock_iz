@@ -12,7 +12,12 @@ import {
 import { api } from '../../lib/api';
 import { useToast } from '../ui/Toast';
 import { cn } from '../../lib/utils';
-import { ParsedCase, parseTestItCsv, parseTestItJson } from '../../lib/testItImport';
+import {
+  ParsedCase,
+  parseTestItCsv,
+  parseTestItJson,
+  parseTestItXlsx,
+} from '../../lib/testItImport';
 
 interface ImportExportModalProps {
   isOpen: boolean;
@@ -36,20 +41,27 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
   const [parsedCases, setParsedCases] = useState<ParsedCase[]>([]);
   const [fileName, setFileName] = useState('');
   const [parseError, setParseError] = useState<string | null>(null);
+  const [onDuplicate, setOnDuplicate] = useState<'update' | 'skip'>('update');
 
   const importMutation = useMutation({
     mutationFn: async () => {
       const res = await api.post(`/projects/${projectId}/test-cases/import`, {
         defaultSuiteId: defaultSuiteId || null,
+        onDuplicate,
         items: parsedCases,
       });
       return res.data;
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['test-cases'] });
+      queryClient.invalidateQueries({ queryKey: ['test-cases-all'] });
       queryClient.invalidateQueries({ queryKey: ['test-suites'] });
       queryClient.invalidateQueries({ queryKey: ['projects'] });
-      toast.success('Импорт завершён', `Загружено тест-кейсов: ${data.imported}`);
+      const parts: string[] = [];
+      if (data.imported) parts.push(`создано: ${data.imported}`);
+      if (data.updated) parts.push(`обновлено: ${data.updated}`);
+      if (data.skipped) parts.push(`пропущено: ${data.skipped}`);
+      toast.success('Импорт завершён', parts.join(', ') || `Загружено тест-кейсов: ${data.imported}`);
       setParsedCases([]);
       setFileName('');
       onClose();
@@ -65,13 +77,20 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
     setParseError(null);
     setFileName(file.name);
     try {
-      const text = await file.text();
       const lower = file.name.toLowerCase();
-      const items = lower.endsWith('.json')
-        ? parseTestItJson(text)
-        : parseTestItCsv(text);
+      let items: ParsedCase[];
+      if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
+        const buf = await file.arrayBuffer();
+        items = parseTestItXlsx(buf);
+      } else if (lower.endsWith('.json')) {
+        const text = await file.text();
+        items = parseTestItJson(text);
+      } else {
+        const text = await file.text();
+        items = parseTestItCsv(text);
+      }
       if (items.length === 0) {
-        setParseError('Не удалось распознать тест-кейсы в файле. Проверьте формат CSV/JSON.');
+        setParseError('Не удалось распознать тест-кейсы в файле. Проверьте формат XLSX/CSV/JSON.');
       }
       setParsedCases(items);
     } catch (e: any) {
@@ -189,7 +208,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
               )}
             >
               <Upload className="w-3.5 h-3.5" />
-              Импорт из Test IT (CSV / JSON)
+              Импорт из Test IT (XLSX / CSV / JSON)
             </button>
             <button
               onClick={() => setMode('export')}
@@ -217,7 +236,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
             <label className="block border-2 border-dashed border-slate-700 hover:border-indigo-500/60 rounded-xl p-8 text-center cursor-pointer bg-[#0b0e14] transition-colors">
               <input
                 type="file"
-                accept=".csv,.json"
+                accept=".xlsx,.xls,.csv,.json"
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
@@ -226,10 +245,12 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
               />
               <Upload className="w-7 h-7 text-indigo-400 mx-auto mb-2" />
               <div className="text-xs font-medium text-slate-200">
-                {fileName ? `Выбран файл: ${fileName}` : 'Нажмите или перетащите файл .CSV или .JSON из Test IT'}
+                {fileName
+                  ? `Выбран файл: ${fileName}`
+                  : 'Нажмите или перетащите файл .XLSX, .CSV или .JSON из Test IT'}
               </div>
               <p className="text-[11px] text-slate-500 mt-1">
-                Поддерживаются экспорты Test IT (разделители ; и ,, многострочные шаги, секции, теги, статусы и приоритеты)
+                Сохраняются родные ID из Test IT, расположение, многострочные предусловия, шаги, ожидаемые результаты, постусловия, теги и ссылки
               </p>
             </label>
 
@@ -241,17 +262,50 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
             )}
 
             {parsedCases.length > 0 && (
-              <div>
-                <div className="text-xs font-medium text-slate-300 mb-2">
-                  Предпросмотр: найдено тест-кейсов — {parsedCases.length}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="font-medium text-slate-300">
+                    Предпросмотр: найдено кейсов — {parsedCases.length}
+                    {(() => {
+                      const withId = parsedCases.filter((c) => c.numericId).length;
+                      return withId > 0 ? (
+                        <span className="ml-2 text-emerald-400 font-normal">
+                          (с родным ID: {withId})
+                        </span>
+                      ) : null;
+                    })()}
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                    <span>При совпадении ID:</span>
+                    <select
+                      value={onDuplicate}
+                      onChange={(e) => setOnDuplicate(e.target.value as 'update' | 'skip')}
+                      className="rounded border border-slate-700 bg-[#0b0e14] px-2 py-1 text-[11px] text-slate-200"
+                    >
+                      <option value="update">Обновить существующий</option>
+                      <option value="skip">Пропустить</option>
+                    </select>
+                  </div>
                 </div>
                 <div className="border border-slate-800 rounded-lg max-h-56 overflow-y-auto divide-y divide-slate-800/60 bg-[#0b0e14]">
                   {parsedCases.slice(0, 50).map((c, idx) => (
                     <div key={idx} className="px-3 py-2 text-xs flex items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="text-slate-200 font-medium truncate">{c.title}</div>
-                        <div className="text-[11px] text-slate-500 flex items-center gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {c.numericId && (
+                            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 shrink-0">
+                              #{c.numericId}
+                            </span>
+                          )}
+                          <span className="text-slate-200 font-medium truncate">{c.title}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-2 mt-0.5">
                           {c.sectionName && <span>Секция: {c.sectionName}</span>}
+                          {c.preConditions && (
+                            <span>
+                              Предусловий: {c.preConditions.split('\n').filter(Boolean).length}
+                            </span>
+                          )}
                           <span>Шагов: {c.steps?.length || 0}</span>
                           {c.tags && c.tags.length > 0 && <span>Теги: {c.tags.join(', ')}</span>}
                         </div>
