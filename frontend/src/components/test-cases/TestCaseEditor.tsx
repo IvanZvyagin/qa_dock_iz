@@ -23,11 +23,14 @@ import {
   Info,
   MessageSquare,
   Send,
+  RotateCcw,
+  GitCompare,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { api } from '../../lib/api';
 import { cn, getPriorityLabel, getStatusLabel, getStatusColor } from '../../lib/utils';
 import { SharedStepsModal, TestCaseItem } from './SharedStepsModal';
+import { TestCaseVersionDiffModal } from './TestCaseVersionDiffModal';
 import { useToast } from '../ui/Toast';
 
 interface Step {
@@ -108,8 +111,10 @@ function serializeConditionSteps(list: SimpleStep[]): string | undefined {
 }
 
 export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, defaultSuiteId }) => {
-  const { currentProject, editingTestCaseId, closeEditor } = useAppStore();
+  const { currentProject, editingTestCaseId, closeEditor, setEditingTestCaseNumericId } = useAppStore();
   const toast = useToast();
+  const [diffVersion, setDiffVersion] = useState<any | null>(null);
+  const [isRestoringVersion, setIsRestoringVersion] = useState(false);
 
   const [activeSectionTab, setActiveSectionTab] = useState<
     'description' | 'results' | 'changes' | 'attachments' | 'links' | 'automation' | 'comments'
@@ -189,6 +194,7 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
         .then((res) => {
           const tc = res.data;
           setNumericId(tc.numericId ?? null);
+          setEditingTestCaseNumericId(tc.numericId ?? null);
           setVersion(tc.version ?? 1);
           setSelectedVersionNumber(tc.version ?? 1);
           setVersions(tc.versions || []);
@@ -430,6 +436,40 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
       };
       setSteps((prev) => [...prev, newStep].map((s, idx) => ({ ...s, stepOrder: idx })));
       setExpandedSharedStepIndices((prev) => [...prev, steps.length]);
+    }
+  };
+
+  const handleRestoreVersion = async (targetVersionNumber: number) => {
+    if (!currentProject?.id || !editingTestCaseId) return;
+    if (!confirm(`Восстановить тест-кейс к состоянию версии v${targetVersionNumber}? Текущее состояние сохранится в истории.`)) {
+      return;
+    }
+    setIsRestoringVersion(true);
+    try {
+      await api.post(
+        `/projects/${currentProject.id}/test-cases/${editingTestCaseId}/versions/${targetVersionNumber}/restore`,
+      );
+      const refreshed = await api.get(
+        `/projects/${currentProject.id}/test-cases/${editingTestCaseId}`,
+      );
+      const tc = refreshed.data;
+      setVersion(tc.version ?? 1);
+      setSelectedVersionNumber(tc.version ?? 1);
+      setVersions(tc.versions || []);
+      setTitle(tc.title || '');
+      setDescription(tc.description || '');
+      setPreSteps(parseConditionSteps(tc.preConditions));
+      setPostSteps(parseConditionSteps(tc.postConditions));
+      setPriority(tc.priority || 'MEDIUM');
+      setStatus(tc.status || 'ACTIVE');
+      setSteps(tc.steps && tc.steps.length > 0 ? tc.steps : [{ action: '', expectedResult: '', stepOrder: 0 }]);
+      setDiffVersion(null);
+      toast.success('Версия восстановлена', `Создана новая версия v${tc.version} из v${targetVersionNumber}`);
+      onSaved();
+    } catch (err: any) {
+      toast.error('Ошибка отката версии', err.response?.data?.message || err.message);
+    } finally {
+      setIsRestoringVersion(false);
     }
   };
 
@@ -1305,9 +1345,34 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
                                 </div>
                               </div>
                             </div>
-                            <span className="px-2 py-0.5 rounded border border-blue-500/70 bg-blue-500/10 text-blue-500 dark:text-blue-400 font-mono font-semibold text-[11px]">
-                              v{v.version}
-                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {v.version !== version && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDiffVersion(v)}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141619] text-slate-700 dark:text-slate-200 hover:border-indigo-500 text-[11px] font-medium transition-colors"
+                                    title="Сравнить с текущей версией"
+                                  >
+                                    <GitCompare className="w-3 h-3 text-indigo-500" />
+                                    <span>Сравнить</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isRestoringVersion}
+                                    onClick={() => handleRestoreVersion(v.version)}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 text-[11px] font-medium transition-colors disabled:opacity-50"
+                                    title={`Откатить кейс к версии v${v.version}`}
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                    <span>Восстановить</span>
+                                  </button>
+                                </>
+                              )}
+                              <span className="inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded border border-blue-500/70 bg-blue-500/10 text-blue-500 dark:text-blue-400 font-mono font-semibold text-[11px] leading-tight">
+                                v{v.version}
+                              </span>
+                            </div>
                           </div>
 
                           <div className="px-3 space-y-1.5">
@@ -1928,6 +1993,27 @@ export const TestCaseEditor: React.FC<TestCaseEditorProps> = ({ onSaved, default
           </div>
         </div>
       </div>
+
+      {/* Version Diff & Rollback Modal */}
+      <TestCaseVersionDiffModal
+        targetVersion={diffVersion}
+        current={{
+          version,
+          title,
+          description,
+          preConditions: serializeConditionSteps(preSteps),
+          postConditions: serializeConditionSteps(postSteps),
+          priority,
+          status,
+          steps: steps.map((s) => ({
+            action: s.action || '',
+            expectedResult: s.expectedResult || '',
+          })),
+        }}
+        isRestoring={isRestoringVersion}
+        onClose={() => setDiffVersion(null)}
+        onRestore={handleRestoreVersion}
+      />
 
       {/* Shared Steps Modal */}
       {currentProject?.id && (

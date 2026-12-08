@@ -32,8 +32,19 @@ describe('TestCasesService', () => {
       },
       testCaseVersion: {
         create: jest.fn().mockResolvedValue({ id: 'ver-1' }),
+        findFirst: jest.fn(),
       },
+      testStep: {
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      userFavoriteTestCase: {
+        upsert: jest.fn().mockResolvedValue({ id: 'fav-tc-1' }),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      $transaction: jest.fn().mockImplementation((fn: any) => fn(prismaMock)),
     };
+    prismaMock.testCase.findFirst = jest.fn().mockResolvedValue({ id: 'tc-1', projectId: 'prj-1' });
     service = new TestCasesService(prismaMock);
   });
 
@@ -130,5 +141,57 @@ describe('TestCasesService', () => {
     });
     expect(skippedRes.skipped).toBe(1);
     expect(skippedRes.imported).toBe(0);
+  });
+
+  it('restores a previous test case version snapshot and records a new version entry', async () => {
+    prismaMock.testCaseVersion.findFirst.mockResolvedValue({
+      id: 'ver-1',
+      testCaseId: 'tc-1',
+      version: 1,
+      title: 'Старый заголовок',
+      description: 'Старое описание',
+      preConditions: null,
+      postConditions: null,
+      priority: 'HIGH',
+      status: 'ACTIVE',
+      stepsSnapshot: [{ action: 'Шаг 1', expectedResult: 'ОК', stepOrder: 0 }],
+    });
+    prismaMock.testCase.update.mockResolvedValue({
+      id: 'tc-1',
+      version: 4,
+      title: 'Старый заголовок',
+      description: 'Старое описание',
+      preConditions: null,
+      postConditions: null,
+      priority: 'HIGH',
+      status: 'ACTIVE',
+      steps: [{ action: 'Шаг 1', expectedResult: 'ОК', stepOrder: 0 }],
+    });
+
+    const restored = await service.restoreVersion('prj-1', 'tc-1', 1, 'user-1');
+    expect(restored.title).toBe('Старый заголовок');
+    expect(prismaMock.testStep.deleteMany).toHaveBeenCalledWith({ where: { testCaseId: 'tc-1' } });
+    expect(prismaMock.testStep.createMany).toHaveBeenCalledWith({
+      data: [{ testCaseId: 'tc-1', action: 'Шаг 1', expectedResult: 'ОК', stepOrder: 0 }],
+    });
+    expect(prismaMock.testCaseVersion.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          testCaseId: 'tc-1',
+          version: 4,
+          title: 'Старый заголовок',
+        }),
+      }),
+    );
+  });
+
+  it('stores test case favorites per user via userFavoriteTestCase', async () => {
+    const res = await service.toggleFavorite('prj-1', 'tc-1', true, 'user-7');
+    expect(res).toEqual({ id: 'tc-1', isFavorite: true });
+    expect(prismaMock.userFavoriteTestCase.upsert).toHaveBeenCalledWith({
+      where: { userId_testCaseId: { userId: 'user-7', testCaseId: 'tc-1' } },
+      create: { userId: 'user-7', testCaseId: 'tc-1' },
+      update: {},
+    });
   });
 });

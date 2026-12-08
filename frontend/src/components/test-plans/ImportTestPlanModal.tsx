@@ -151,7 +151,7 @@ export const ImportTestPlanModal: React.FC<ImportTestPlanModalProps> = ({
       let parsed: ParsedPlanPoint[];
       if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
         const buf = await file.arrayBuffer();
-        parsed = parseTestItPlanXlsx(buf);
+        parsed = await parseTestItPlanXlsx(buf);
       } else {
         const text = await file.text();
         parsed = parseTestItPlanCsv(text);

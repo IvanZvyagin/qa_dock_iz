@@ -21,6 +21,8 @@ import {
   Monitor,
   Keyboard,
   GitBranch,
+  Download,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { api } from '../../lib/api';
@@ -32,6 +34,7 @@ import {
   getStatusLabel,
 } from '../../lib/utils';
 import { buildDefectPayload } from '../../lib/testRunHelpers';
+import { exportTestRunToHtml, exportTestRunToXlsx } from '../../lib/reportExport';
 import { CardsSkeleton } from '../ui/Skeleton';
 import { useToast } from '../ui/Toast';
 import { ResultAttachmentsPanel } from './ResultAttachmentsPanel';
@@ -39,7 +42,7 @@ import { ResultAttachmentsPanel } from './ResultAttachmentsPanel';
 type StatusFilter = 'ALL' | 'NOT_STARTED' | 'FAILED' | 'BLOCKED' | 'PASSED' | 'SKIPPED';
 
 export const TestRunView: React.FC = () => {
-  const { currentProject, setActiveTab, activeTestRunId, user } = useAppStore();
+  const { currentProject, setActiveTab, activeTestRunId, setActiveTestRunId, user } = useAppStore();
   const queryClient = useQueryClient();
   const toast = useToast();
 
@@ -49,7 +52,11 @@ export const TestRunView: React.FC = () => {
       (m: any) => m.userId === user?.id && m.role === 'ADMIN',
     );
 
-  const [activeRunId, setActiveRunId] = useState<string | null>(activeTestRunId);
+  const [activeRunId, setActiveRunIdState] = useState<string | null>(activeTestRunId);
+  const setActiveRunId = (id: string | null) => {
+    setActiveRunIdState(id);
+    setActiveTestRunId(id);
+  };
   const [selectedResultId, setSelectedResultId] = useState<string | null>(null);
   const [actualResultNote, setActualResultNote] = useState('');
   const [errorLogs, setErrorLogs] = useState('');
@@ -61,9 +68,7 @@ export const TestRunView: React.FC = () => {
   const [configFilter, setConfigFilter] = useState<string>('ALL');
 
   useEffect(() => {
-    if (activeTestRunId) {
-      setActiveRunId(activeTestRunId);
-    }
+    setActiveRunIdState(activeTestRunId);
   }, [activeTestRunId]);
 
   const [isCreatingRun, setIsCreatingRun] = useState(false);
@@ -572,6 +577,36 @@ export const TestRunView: React.FC = () => {
                   </span>
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await exportTestRunToXlsx(runDetails, currentProject?.name);
+                    toast.success('Отчёт выгружен', 'Формат Excel (.xlsx)');
+                  } catch {
+                    toast.error('Не удалось выгрузить XLSX-отчёт');
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium transition-colors"
+                title="Скачать отчёт по прогону в Excel (.xlsx)"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" />
+                <span>XLSX</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  exportTestRunToHtml(runDetails, currentProject?.name);
+                  toast.success('Отчёт выгружен', 'Формат HTML');
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium transition-colors"
+                title="Скачать отчёт по прогону в HTML"
+              >
+                <Download className="w-3.5 h-3.5 text-indigo-500" />
+                <span>HTML</span>
+              </button>
 
               {isAdmin && (
                 <button

@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import type * as XLSXTypes from 'xlsx';
 
 export interface ParsedCase {
   numericId?: number;
@@ -165,7 +165,7 @@ function stripHtmlOrXml(raw: string): string {
     .trim();
 }
 
-function extractRichCell(cell: XLSX.CellObject | undefined): RichCell {
+function extractRichCell(cell: XLSXTypes.CellObject | undefined): RichCell {
   if (!cell) return { text: '' };
 
   let text = '';
@@ -284,7 +284,10 @@ export function parseCsvRows(text: string): string[][] {
   return rows.filter((r) => r.some((c) => c !== ''));
 }
 
-function worksheetToRichRows(sheet: XLSX.WorkSheet): RichCell[][] {
+function worksheetToRichRows(
+  sheet: XLSXTypes.WorkSheet,
+  XLSX: typeof XLSXTypes,
+): RichCell[][] {
   const ref = sheet['!ref'];
   if (!ref) return [];
   const range = XLSX.utils.decode_range(ref);
@@ -614,7 +617,8 @@ export function parseTestItCsv(text: string): ParsedCase[] {
   return parseTestItRichRows(richRows);
 }
 
-export function parseTestItXlsx(buffer: ArrayBuffer): ParsedCase[] {
+export async function parseTestItXlsx(buffer: ArrayBuffer): Promise<ParsedCase[]> {
+  const XLSX = await import('xlsx');
   const workbook = XLSX.read(buffer, {
     type: 'array',
     cellHTML: true,
@@ -626,7 +630,7 @@ export function parseTestItXlsx(buffer: ArrayBuffer): ParsedCase[] {
   for (const sheetName of workbook.SheetNames) {
     const sheet = workbook.Sheets[sheetName];
     if (!sheet) continue;
-    const richRows = worksheetToRichRows(sheet);
+    const richRows = worksheetToRichRows(sheet, XLSX);
     const parsed = parseTestItRichRows(richRows);
     if (parsed.length > 0) {
       allCases.push(...parsed);
@@ -733,7 +737,8 @@ export function parseTestItPlanRichRows(rows: RichCell[][]): ParsedPlanPoint[] {
   return points;
 }
 
-export function parseTestItPlanXlsx(buffer: ArrayBuffer): ParsedPlanPoint[] {
+export async function parseTestItPlanXlsx(buffer: ArrayBuffer): Promise<ParsedPlanPoint[]> {
+  const XLSX = await import('xlsx');
   const workbook = XLSX.read(buffer, {
     type: 'array',
     cellHTML: true,
@@ -745,7 +750,7 @@ export function parseTestItPlanXlsx(buffer: ArrayBuffer): ParsedPlanPoint[] {
   for (const sheetName of workbook.SheetNames) {
     const sheet = workbook.Sheets[sheetName];
     if (!sheet) continue;
-    const richRows = worksheetToRichRows(sheet);
+    const richRows = worksheetToRichRows(sheet, XLSX);
     const parsed = parseTestItPlanRichRows(richRows);
     if (parsed.length > 0) {
       // If sheet has no explicit suite column, use sheet name when there are multiple sheets

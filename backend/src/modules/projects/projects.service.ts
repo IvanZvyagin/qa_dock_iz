@@ -61,7 +61,7 @@ export class ProjectsService {
   }
 
   async findAll(userId: string) {
-    return this.prisma.project.findMany({
+    const projects = await this.prisma.project.findMany({
       where: {
         members: {
           some: {
@@ -77,6 +77,10 @@ export class ProjectsService {
             },
           },
         },
+        favoritedBy: {
+          where: { userId },
+          select: { id: true },
+        },
         _count: {
           select: {
             testCases: { where: { deletedAt: null } },
@@ -87,6 +91,108 @@ export class ProjectsService {
       },
       orderBy: { createdAt: 'desc' },
     });
+
+    return projects.map(({ favoritedBy, ...project }) => ({
+      ...project,
+      isFavorite: (favoritedBy?.length || 0) > 0,
+    }));
+  }
+
+  async toggleFavorite(projectId: string, userId: string, isFavorite: boolean) {
+    await this.findOne(projectId);
+    if (isFavorite) {
+      await this.prisma.userFavoriteProject.upsert({
+        where: { userId_projectId: { userId, projectId } },
+        create: { userId, projectId },
+        update: {},
+      });
+    } else {
+      await this.prisma.userFavoriteProject.deleteMany({
+        where: { userId, projectId },
+      });
+    }
+    return { id: projectId, isFavorite: Boolean(isFavorite) };
+  }
+
+  async searchProject(projectId: string, rawQuery: string) {
+    const q = (rawQuery || '').trim();
+    const numericMatch = q.match(/^(?:#|[A-Za-z0-9_-]+-)?(\d+)$/);
+    const numericId = numericMatch ? parseInt(numericMatch[1], 10) : null;
+
+    const [testCases, testPlans, testRuns] = await Promise.all([
+      this.prisma.testCase.findMany({
+        where: {
+          projectId,
+          deletedAt: null,
+          ...(q
+            ? {
+                OR: [
+                  ...(numericId !== null && Number.isSafeInteger(numericId) && numericId <= 2147483647
+                    ? [{ numericId }]
+                    : []),
+                  { title: { contains: q, mode: 'insensitive' } },
+                  { automationId: { contains: q, mode: 'insensitive' } },
+                ],
+              }
+            : {}),
+        },
+        select: {
+          id: true,
+          numericId: true,
+          title: true,
+          priority: true,
+          status: true,
+          suite: { select: { id: true, name: true } },
+        },
+        orderBy: [{ updatedAt: 'desc' }],
+        take: 10,
+      }),
+      this.prisma.testPlan.findMany({
+        where: {
+          projectId,
+          ...(q
+            ? {
+                OR: [
+                  { title: { contains: q, mode: 'insensitive' } },
+                  { build: { contains: q, mode: 'insensitive' } },
+                ],
+              }
+            : {}),
+        },
+        select: {
+          id: true,
+          title: true,
+          status: true,
+          build: true,
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 6,
+      }),
+      this.prisma.testRun.findMany({
+        where: {
+          projectId,
+          ...(q
+            ? {
+                OR: [
+                  { title: { contains: q, mode: 'insensitive' } },
+                  { environment: { contains: q, mode: 'insensitive' } },
+                ],
+              }
+            : {}),
+        },
+        select: {
+          id: true,
+          title: true,
+          status: true,
+          environment: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 6,
+      }),
+    ]);
+
+    return { testCases, testPlans, testRuns };
   }
 
   async findOne(id: string) {

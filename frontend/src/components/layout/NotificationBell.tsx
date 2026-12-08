@@ -15,7 +15,7 @@ interface NotificationItem {
 }
 
 export const NotificationBell: React.FC = () => {
-  const { user, setActiveTab, openEditor, setActiveTestRunId } = useAppStore();
+  const { user, setActiveTab, openEditor, setActiveTestRunId, setActiveTestPlanId } = useAppStore();
   const [open, setOpen] = useState(false);
   const queryClient = useQueryClient();
 
@@ -45,7 +45,11 @@ export const NotificationBell: React.FC = () => {
         setActiveTab('test-runs');
         setActiveTestRunId(id);
       } else if (kind === 'test-plan') {
-        setActiveTab('test-plans');
+        if (id) {
+          setActiveTestPlanId(id);
+        } else {
+          setActiveTab('test-plans');
+        }
       }
     }
     setOpen(false);

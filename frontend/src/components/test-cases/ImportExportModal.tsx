@@ -81,7 +81,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
       let items: ParsedCase[];
       if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
         const buf = await file.arrayBuffer();
-        items = parseTestItXlsx(buf);
+        items = await parseTestItXlsx(buf);
       } else if (lower.endsWith('.json')) {
         const text = await file.text();
         items = parseTestItJson(text);

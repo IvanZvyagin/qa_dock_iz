@@ -1,9 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { KeyRound } from 'lucide-react';
 import { useAppStore } from './store/useAppStore';
 import { api } from './lib/api';
+import { buildAppUrl, parseAppUrl } from './lib/urlRouting';
 import { AppLayout } from './components/layout/AppLayout';
+import { GlobalSearchModal } from './components/layout/GlobalSearchModal';
 import { TestCaseGrid } from './components/test-cases/TestCaseGrid';
 import { TestCaseEditor } from './components/test-cases/TestCaseEditor';
 import { TestRunView } from './components/test-runs/TestRunView';
@@ -35,9 +37,17 @@ const MainDashboard: React.FC = () => {
     currentProject,
     setCurrentProject,
     activeTab,
+    setActiveTab,
     selectedSuiteId,
     isEditorOpen,
+    editingTestCaseId,
+    editingTestCaseNumericId,
+    openEditor,
     closeEditor,
+    activeTestPlanId,
+    setActiveTestPlanId,
+    activeTestRunId,
+    setActiveTestRunId,
     isAuthModalOpen,
     openAuthModal,
     closeAuthModal,
@@ -46,11 +56,24 @@ const MainDashboard: React.FC = () => {
     isHotkeysModalOpen,
     openHotkeysModal,
     closeHotkeysModal,
+    isSearchModalOpen,
+    openSearchModal,
+    closeSearchModal,
   } = useAppStore();
 
-  // Global hotkeys: Esc to close modals/editor, ? to toggle hotkeys help
+  // Global hotkeys: Ctrl+K for global search, Esc to close modals/editor, ? to toggle hotkeys help
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (isSearchModalOpen) {
+          closeSearchModal();
+        } else {
+          openSearchModal();
+        }
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       const isTyping =
         target &&
@@ -60,7 +83,9 @@ const MainDashboard: React.FC = () => {
           target.isContentEditable);
 
       if (e.key === 'Escape') {
-        if (isHotkeysModalOpen) {
+        if (isSearchModalOpen) {
+          closeSearchModal();
+        } else if (isHotkeysModalOpen) {
           closeHotkeysModal();
         } else if (isProfileModalOpen) {
           closeProfileModal();
@@ -83,6 +108,9 @@ const MainDashboard: React.FC = () => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    isSearchModalOpen,
+    openSearchModal,
+    closeSearchModal,
     isHotkeysModalOpen,
     isProfileModalOpen,
     isEditorOpen,
@@ -183,6 +211,99 @@ const MainDashboard: React.FC = () => {
     enabled: !isInitializing && !isKeycloakLoading,
   });
 
+  // Deep URL routing: hydrate state from URL when projects load & handle popstate
+  const hasHydratedUrlRef = useRef(false);
+  const isApplyingPopStateRef = useRef(false);
+
+  const applyUrlToState = async (pathname: string, projectList: any[]) => {
+    const parsed = parseAppUrl(pathname);
+    let targetProject = currentProject;
+
+    if (parsed.projectKey && projectList.length > 0) {
+      const matched = projectList.find(
+        (p) => p.key?.toUpperCase() === parsed.projectKey!.toUpperCase() || p.id === parsed.projectKey,
+      );
+      if (matched) {
+        targetProject = matched;
+        if (currentProject?.id !== matched.id) {
+          setCurrentProject(matched);
+        }
+      }
+    } else if (!targetProject && projectList.length > 0) {
+      targetProject = projectList[0];
+      setCurrentProject(projectList[0]);
+    }
+
+    if (parsed.tab) {
+      setActiveTab(parsed.tab);
+    }
+
+    if (parsed.planId) {
+      setActiveTestPlanId(parsed.planId);
+    } else if (parsed.runId) {
+      setActiveTestRunId(parsed.runId);
+    } else if (parsed.caseRef && targetProject?.id) {
+      if (/^\d+$/.test(parsed.caseRef)) {
+        try {
+          const res = await api.get(
+            `/projects/${targetProject.id}/test-cases/by-numeric/${parsed.caseRef}`,
+          );
+          openEditor(res.data.id, res.data.numericId ?? parseInt(parsed.caseRef, 10));
+        } catch {
+          // ignore if not found
+        }
+      } else {
+        openEditor(parsed.caseRef, null);
+      }
+    } else {
+      closeEditor();
+    }
+  };
+
+  useEffect(() => {
+    if (isLoading || isInitializing || projects.length === 0 || hasHydratedUrlRef.current) {
+      return;
+    }
+    hasHydratedUrlRef.current = true;
+    applyUrlToState(window.location.pathname, projects);
+  }, [projects, isLoading, isInitializing]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (!projects || projects.length === 0) return;
+      isApplyingPopStateRef.current = true;
+      applyUrlToState(window.location.pathname, projects).finally(() => {
+        isApplyingPopStateRef.current = false;
+      });
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [projects, currentProject]);
+
+  // Keep browser URL in sync with navigation state
+  useEffect(() => {
+    if (!hasHydratedUrlRef.current || isApplyingPopStateRef.current) return;
+    const nextPath = buildAppUrl({
+      projectKey: currentProject?.key,
+      activeTab,
+      editingTestCaseId: isEditorOpen ? editingTestCaseId : null,
+      editingTestCaseNumericId: isEditorOpen ? editingTestCaseNumericId : null,
+      activeTestPlanId,
+      activeTestRunId,
+    });
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+  }, [
+    currentProject?.key,
+    activeTab,
+    isEditorOpen,
+    editingTestCaseId,
+    editingTestCaseNumericId,
+    activeTestPlanId,
+    activeTestRunId,
+  ]);
+
   if (isKeycloakLoading) {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-slate-50 dark:bg-[#070a11] text-slate-900 dark:text-slate-100 flex-col gap-4">
@@ -248,6 +369,7 @@ const MainDashboard: React.FC = () => {
 
       <UserProfileModal />
       <HotkeysModal />
+      <GlobalSearchModal />
     </>
   );
 };

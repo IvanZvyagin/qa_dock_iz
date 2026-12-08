@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { ProjectsService } from './projects.service';
@@ -63,6 +64,23 @@ export class ProjectsController {
   @Get(':id/analytics')
   async getAnalytics(@Param('id') id: string) {
     return this.projectsService.getAnalytics(id);
+  }
+
+  @Patch(':id/favorite')
+  async toggleFavorite(
+    @Param('id') id: string,
+    @CurrentUser('id') userId: string,
+    @Body() body: { isFavorite: boolean },
+  ) {
+    return this.projectsService.toggleFavorite(id, userId, body.isFavorite);
+  }
+
+  @Get(':id/search')
+  async searchProject(
+    @Param('id') id: string,
+    @Query('q') query: string,
+  ) {
+    return this.projectsService.searchProject(id, query || '');
   }
 
   @Get(':id/members')

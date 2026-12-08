@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Plus,
@@ -25,10 +25,13 @@ import {
   Unlock,
   RefreshCw,
   Upload,
+  Download,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { api } from '../../lib/api';
 import { cn, getPriorityColor, getPriorityLabel } from '../../lib/utils';
+import { exportTestPlanToHtml, exportTestPlanToXlsx } from '../../lib/reportExport';
 import { TableSkeleton } from '../ui/Skeleton';
 import { useToast } from '../ui/Toast';
 import { ImportTestPlanModal } from './ImportTestPlanModal';
@@ -81,7 +84,13 @@ const POINT_STATUS_META: Record<string, { label: string; cls: string; dot: strin
 };
 
 export const TestPlansView: React.FC = () => {
-  const { currentProject, setActiveTestRunId, user } = useAppStore();
+  const {
+    currentProject,
+    setActiveTestRunId,
+    activeTestPlanId,
+    setActiveTestPlanId,
+    user,
+  } = useAppStore();
   const queryClient = useQueryClient();
   const toast = useToast();
 
@@ -94,7 +103,15 @@ export const TestPlansView: React.FC = () => {
   // List view state
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
-  const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
+  const [selectedPlanId, setSelectedPlanIdState] = useState<string | null>(activeTestPlanId);
+  const setSelectedPlanId = (id: string | null) => {
+    setSelectedPlanIdState(id);
+    setActiveTestPlanId(id);
+  };
+
+  useEffect(() => {
+    setSelectedPlanIdState(activeTestPlanId);
+  }, [activeTestPlanId]);
 
   // Create Plan modal state
   const [isCreating, setIsCreating] = useState(false);
@@ -616,6 +633,36 @@ export const TestPlansView: React.FC = () => {
                     <span>Заморозить</span>
                   </>
                 )}
+              </button>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await exportTestPlanToXlsx(selectedPlan, currentProject?.name);
+                    toast.success('Отчёт выгружен', 'Формат Excel (.xlsx)');
+                  } catch {
+                    toast.error('Не удалось выгрузить XLSX-отчёт');
+                  }
+                }}
+                className="flex items-center gap-1 px-2.5 py-2 rounded-lg border border-slate-800 text-slate-300 hover:bg-slate-800 text-xs font-medium transition-colors"
+                title="Скачать отчёт по тест-плану в Excel (.xlsx)"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+                <span>XLSX</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  exportTestPlanToHtml(selectedPlan, currentProject?.name);
+                  toast.success('Отчёт выгружен', 'Формат HTML');
+                }}
+                className="flex items-center gap-1 px-2.5 py-2 rounded-lg border border-slate-800 text-slate-300 hover:bg-slate-800 text-xs font-medium transition-colors"
+                title="Скачать отчёт по тест-плану в HTML"
+              >
+                <Download className="w-3.5 h-3.5 text-indigo-400" />
+                <span>HTML</span>
               </button>
 
               {isAdmin && (

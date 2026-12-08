@@ -31,7 +31,7 @@ describe('Test IT Import Parsers', () => {
     ]);
   });
 
-  it('parses real Test IT 16-column XLSX export with hyperlink, multi-row preconditions, steps and singular Тег', () => {
+  it('parses real Test IT 16-column XLSX export with hyperlink, multi-row preconditions, steps and singular Тег', async () => {
     const aoa = [
       [
         'ID',
@@ -83,7 +83,7 @@ describe('Test IT Import Parsers', () => {
     XLSX.utils.book_append_sheet(wb, sheet, 'WorkItems');
     const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
 
-    const result = parseTestItXlsx(buf);
+    const result = await parseTestItXlsx(buf);
     expect(result).toHaveLength(1);
     expect(result[0].numericId).toBe(109467);
     expect(result[0].sectionName).toBe('ГК МЦ Платформа Разметки');
@@ -118,7 +118,7 @@ describe('Test IT Import Parsers', () => {
     ]);
   });
 
-  it('parses Test IT Test Plan XLSX with ID, suite, configuration and status', () => {
+  it('parses Test IT Test Plan XLSX with ID, suite, configuration and status', async () => {
     const aoa = [
       ['ID', 'Сьют', 'Наименование', 'Конфигурация', 'Статус выполнения', 'Тестировщик'],
       [109467, 'Авторизация', 'Авторизация Аннотатора', 'Chrome / UAT', 'Пройден', 'Лана Л'],
@@ -130,7 +130,7 @@ describe('Test IT Import Parsers', () => {
     XLSX.utils.book_append_sheet(wb, sheet, 'TestPoints');
     const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
 
-    const points = parseTestItPlanXlsx(buf);
+    const points = await parseTestItPlanXlsx(buf);
     expect(points).toHaveLength(2);
     expect(points[0]).toMatchObject({
       numericId: 109467,
@@ -176,7 +176,7 @@ describe('Test IT Import Parsers', () => {
     ]);
   });
 
-  it('extracts title and url from Excel =HYPERLINK(...) formula cells without cached value', () => {
+  it('extracts title and url from Excel =HYPERLINK(...) formula cells without cached value', async () => {
     expect(
       parseExcelHyperlinkFormula(
         '=HYPERLINK("http://tmslt-1.video.rt.ru/projects/95924/tests/109504", "Авторизация с ролью ""Аннотатор""")',
@@ -228,7 +228,7 @@ describe('Test IT Import Parsers', () => {
     entry.content = new TextEncoder().encode(rawXml);
     const patchedBuf = XLSX.CFB.write(cfb, { type: 'array', fileType: 'zip' }) as ArrayBuffer;
 
-    const parsed = parseTestItXlsx(patchedBuf);
+    const parsed = await parseTestItXlsx(patchedBuf);
     expect(parsed).toHaveLength(1);
     expect(parsed[0].numericId).toBe(109504);
     expect(parsed[0].title).toBe('Авторизация пользователя с ролью "Аннотатор"');

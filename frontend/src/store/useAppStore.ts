@@ -65,10 +65,13 @@ interface AppState {
   activeTab: ActiveTab;
   isEditorOpen: boolean;
   editingTestCaseId: string | null;
+  editingTestCaseNumericId: number | null;
+  activeTestPlanId: string | null;
   activeTestRunId: string | null;
   isAuthModalOpen: boolean;
   isProfileModalOpen: boolean;
   isHotkeysModalOpen: boolean;
+  isSearchModalOpen: boolean;
 
   setTheme: (theme: ThemeMode) => void;
   setAuth: (user: User, token: string) => void;
@@ -80,8 +83,10 @@ interface AppState {
   setSelectedSuiteId: (suiteId: string | null) => void;
   caseViewMode: 'all' | 'favorites' | 'trash';
   setCaseViewMode: (mode: 'all' | 'favorites' | 'trash') => void;
-  openEditor: (testCaseId?: string | null) => void;
+  openEditor: (testCaseId?: string | null, numericId?: number | null) => void;
+  setEditingTestCaseNumericId: (numericId: number | null) => void;
   closeEditor: () => void;
+  setActiveTestPlanId: (planId: string | null) => void;
   setActiveTestRunId: (runId: string | null) => void;
   openAuthModal: () => void;
   closeAuthModal: () => void;
@@ -89,6 +94,8 @@ interface AppState {
   closeProfileModal: () => void;
   openHotkeysModal: () => void;
   closeHotkeysModal: () => void;
+  openSearchModal: () => void;
+  closeSearchModal: () => void;
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -101,10 +108,13 @@ export const useAppStore = create<AppState>((set) => ({
   caseViewMode: 'all',
   isEditorOpen: false,
   editingTestCaseId: null,
+  editingTestCaseNumericId: null,
+  activeTestPlanId: null,
   activeTestRunId: null,
   isAuthModalOpen: false,
   isProfileModalOpen: false,
   isHotkeysModalOpen: false,
+  isSearchModalOpen: false,
 
   setTheme: (theme) => {
     localStorage.setItem('qa_dock_theme', theme);
@@ -123,17 +133,55 @@ export const useAppStore = create<AppState>((set) => ({
     localStorage.removeItem('qa_dock_token');
     set({ user: null, token: null, currentProject: null, selectedSuiteId: null, isAuthModalOpen: true, isProfileModalOpen: false });
   },
-  setCurrentProject: (project) => set({ currentProject: project, selectedSuiteId: null, caseViewMode: 'all' }),
-  setActiveTab: (activeTab) => set({ activeTab, activeTestRunId: null }),
+  setCurrentProject: (project) =>
+    set({
+      currentProject: project,
+      selectedSuiteId: null,
+      caseViewMode: 'all',
+      activeTestPlanId: null,
+      activeTestRunId: null,
+      isEditorOpen: false,
+      editingTestCaseId: null,
+      editingTestCaseNumericId: null,
+    }),
+  setActiveTab: (activeTab) =>
+    set({
+      activeTab,
+      activeTestRunId: null,
+      activeTestPlanId: null,
+    }),
   setSelectedSuiteId: (selectedSuiteId) => set({ selectedSuiteId, caseViewMode: 'all' }),
   setCaseViewMode: (caseViewMode) => set({ caseViewMode, selectedSuiteId: null }),
-  openEditor: (testCaseId = null) => set({ isEditorOpen: true, editingTestCaseId: testCaseId }),
-  closeEditor: () => set({ isEditorOpen: false, editingTestCaseId: null }),
-  setActiveTestRunId: (activeTestRunId) => set({ activeTestRunId, activeTab: 'test-runs' }),
+  openEditor: (testCaseId = null, numericId = null) =>
+    set({
+      isEditorOpen: true,
+      editingTestCaseId: testCaseId,
+      editingTestCaseNumericId: numericId,
+    }),
+  setEditingTestCaseNumericId: (editingTestCaseNumericId) =>
+    set({ editingTestCaseNumericId }),
+  closeEditor: () =>
+    set({
+      isEditorOpen: false,
+      editingTestCaseId: null,
+      editingTestCaseNumericId: null,
+    }),
+  setActiveTestPlanId: (activeTestPlanId) =>
+    set((state) => ({
+      activeTestPlanId,
+      activeTab: activeTestPlanId ? 'test-plans' : state.activeTab,
+    })),
+  setActiveTestRunId: (activeTestRunId) =>
+    set((state) => ({
+      activeTestRunId,
+      activeTab: activeTestRunId ? 'test-runs' : state.activeTab,
+    })),
   openAuthModal: () => set({ isAuthModalOpen: true }),
   closeAuthModal: () => set({ isAuthModalOpen: false }),
   openProfileModal: () => set({ isProfileModalOpen: true }),
   closeProfileModal: () => set({ isProfileModalOpen: false }),
   openHotkeysModal: () => set({ isHotkeysModalOpen: true }),
   closeHotkeysModal: () => set({ isHotkeysModalOpen: false }),
+  openSearchModal: () => set({ isSearchModalOpen: true }),
+  closeSearchModal: () => set({ isSearchModalOpen: false }),
 }));

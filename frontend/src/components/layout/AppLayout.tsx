@@ -17,6 +17,7 @@ import {
   Keyboard,
   Star,
   Archive,
+  Search,
 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
@@ -47,6 +48,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
     openAuthModal,
     openProfileModal,
     openHotkeysModal,
+    openSearchModal,
   } = useAppStore();
 
   const [isProjectDropdownOpen, setIsProjectDropdownOpen] = useState(false);
@@ -56,7 +58,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
   const toggleFavoriteProject = async (e: React.MouseEvent, prj: Project) => {
     e.stopPropagation();
     try {
-      await api.patch(`/projects/${prj.id}`, { isFavorite: !prj.isFavorite });
+      await api.patch(`/projects/${prj.id}/favorite`, { isFavorite: !prj.isFavorite });
       queryClient.invalidateQueries({ queryKey: ['projects'] });
       if (currentProject?.id === prj.id) {
         setCurrentProject({ ...prj, isFavorite: !prj.isFavorite });
@@ -70,13 +72,6 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
     const list = (projects || []).filter((p) => showArchivedProjects || !p.isArchived);
     return [...list].sort((a, b) => Number(Boolean(b.isFavorite)) - Number(Boolean(a.isFavorite)));
   }, [projects, showArchivedProjects]);
-
-  // Auto-select first project if none selected
-  React.useEffect(() => {
-    if (!currentProject && projects && projects.length > 0) {
-      setCurrentProject(projects[0]);
-    }
-  }, [currentProject, projects, setCurrentProject]);
 
   const navItems = [
     {
@@ -325,6 +320,18 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
           </div>
 
           <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={openSearchModal}
+              className="hidden sm:inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs transition-all bg-slate-50 hover:bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-900/80 dark:hover:bg-slate-800 dark:text-slate-400 dark:border-slate-700/80 shadow-2xs"
+              title="Глобальный поиск по #ID, кейсам, планам и прогонам (Ctrl+K)"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>Поиск...</span>
+              <kbd className="px-1.5 py-0.2 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-mono text-slate-400">
+                Ctrl+K
+              </kbd>
+            </button>
             <NotificationBell />
             <button
               onClick={openHotkeysModal}

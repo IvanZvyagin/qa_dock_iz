@@ -43,16 +43,26 @@ export class TestCasesController {
   async findAll(
     @Param('projectId') projectId: string,
     @Query() filter: FilterTestCaseDto,
+    @CurrentUser('id') userId?: string,
   ) {
-    return this.testCasesService.findAll(projectId, filter);
+    return this.testCasesService.findAll(projectId, filter, userId);
+  }
+
+  @Get('by-numeric/:numericId')
+  async findByNumericId(
+    @Param('projectId') projectId: string,
+    @Param('numericId') numericId: string,
+  ) {
+    return this.testCasesService.findByNumericId(projectId, parseInt(numericId, 10));
   }
 
   @Get(':id')
   async findOne(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
+    @CurrentUser('id') userId?: string,
   ) {
-    return this.testCasesService.findOne(projectId, id);
+    return this.testCasesService.findOne(projectId, id, userId);
   }
 
   @Patch(':id')
@@ -99,14 +109,30 @@ export class TestCasesController {
     return this.testCasesService.emptyTrash(projectId);
   }
 
-  @Patch(':id/favorite')
+  @Post(':id/versions/:version/restore')
   @ProjectRoles(...PROJECT_AUTHOR_ROLES)
+  async restoreVersion(
+    @Param('projectId') projectId: string,
+    @Param('id') id: string,
+    @Param('version') version: string,
+    @CurrentUser('id') userId?: string,
+  ) {
+    return this.testCasesService.restoreVersion(
+      projectId,
+      id,
+      parseInt(version, 10),
+      userId,
+    );
+  }
+
+  @Patch(':id/favorite')
   async toggleFavorite(
     @Param('projectId') projectId: string,
     @Param('id') id: string,
+    @CurrentUser('id') userId: string,
     @Body() body: { isFavorite: boolean },
   ) {
-    return this.testCasesService.toggleFavorite(projectId, id, body.isFavorite);
+    return this.testCasesService.toggleFavorite(projectId, id, body.isFavorite, userId);
   }
 
   @Get(':id/comments')

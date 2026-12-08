@@ -100,14 +100,18 @@ export class TestCasesService {
     return created;
   }
 
-  async findAll(projectId: string, filter: FilterTestCaseDto) {
+  async findAll(projectId: string, filter: FilterTestCaseDto, userId?: string) {
     const where: Prisma.TestCaseWhereInput = {
       projectId,
       deletedAt: filter.trashed === 'true' ? { not: null } : null,
     };
 
     if (filter.isFavorite === 'true') {
-      where.isFavorite = true;
+      if (userId) {
+        where.favoritedBy = { some: { userId } };
+      } else {
+        where.isFavorite = true;
+      }
     }
 
     if (filter.search) {
@@ -226,6 +230,14 @@ export class TestCasesService {
             },
           },
           tags: true,
+          ...(userId
+            ? {
+                favoritedBy: {
+                  where: { userId },
+                  select: { id: true },
+                },
+              }
+            : {}),
         },
         orderBy: { [sortBy]: sortOrder },
         skip,
@@ -234,8 +246,16 @@ export class TestCasesService {
       this.prisma.testCase.count({ where }),
     ]);
 
+    const mappedItems = items.map((item: any) => {
+      const { favoritedBy, ...rest } = item;
+      return {
+        ...rest,
+        isFavorite: userId ? (favoritedBy?.length || 0) > 0 : Boolean(rest.isFavorite),
+      };
+    });
+
     return {
-      items,
+      items: mappedItems,
       pagination: {
         total,
         page,
@@ -245,10 +265,32 @@ export class TestCasesService {
     };
   }
 
-  async findOne(projectId: string, id: string) {
+  async findByNumericId(projectId: string, numericId: number) {
+    if (!Number.isInteger(numericId) || numericId <= 0) {
+      throw new BadRequestException('Invalid numericId');
+    }
+    const found = await this.prisma.testCase.findFirst({
+      where: { projectId, numericId, deletedAt: null },
+      select: { id: true, numericId: true, title: true },
+    });
+    if (!found) {
+      throw new NotFoundException(`Test case #${numericId} not found in project ${projectId}`);
+    }
+    return found;
+  }
+
+  async findOne(projectId: string, id: string, userId?: string) {
     const testCase = await this.prisma.testCase.findFirst({
       where: { id, projectId },
       include: {
+        ...(userId
+          ? {
+              favoritedBy: {
+                where: { userId },
+                select: { id: true },
+              },
+            }
+          : {}),
         steps: {
           orderBy: { stepOrder: 'asc' },
           include: {
@@ -305,7 +347,11 @@ export class TestCasesService {
       throw new NotFoundException(`Test case with ID ${id} not found in project ${projectId}`);
     }
 
-    return testCase;
+    const { favoritedBy, ...rest } = testCase as any;
+    return {
+      ...rest,
+      isFavorite: userId ? (favoritedBy?.length || 0) > 0 : Boolean(rest.isFavorite),
+    };
   }
 
   async update(projectId: string, id: string, dto: UpdateTestCaseDto, userId?: string) {
@@ -423,11 +469,113 @@ export class TestCasesService {
     });
   }
 
-  async toggleFavorite(projectId: string, id: string, isFavorite: boolean) {
+  async toggleFavorite(
+    projectId: string,
+    id: string,
+    isFavorite: boolean,
+    userId?: string,
+  ) {
     await this.findOne(projectId, id);
+    if (userId) {
+      if (isFavorite) {
+        await this.prisma.userFavoriteTestCase.upsert({
+          where: { userId_testCaseId: { userId, testCaseId: id } },
+          create: { userId, testCaseId: id },
+          update: {},
+        });
+      } else {
+        await this.prisma.userFavoriteTestCase.deleteMany({
+          where: { userId, testCaseId: id },
+        });
+      }
+      return { id, isFavorite: Boolean(isFavorite) };
+    }
     return this.prisma.testCase.update({
       where: { id },
       data: { isFavorite: Boolean(isFavorite) },
+    });
+  }
+
+  async restoreVersion(
+    projectId: string,
+    id: string,
+    targetVersionNumber: number,
+    userId?: string,
+  ) {
+    if (!Number.isInteger(targetVersionNumber) || targetVersionNumber <= 0) {
+      throw new BadRequestException('Invalid version number');
+    }
+    await this.findOne(projectId, id);
+
+    const targetVersion = await this.prisma.testCaseVersion.findFirst({
+      where: { testCaseId: id, version: targetVersionNumber },
+    });
+    if (!targetVersion) {
+      throw new NotFoundException(`Version v${targetVersionNumber} not found`);
+    }
+
+    const snapshotSteps = Array.isArray(targetVersion.stepsSnapshot)
+      ? (targetVersion.stepsSnapshot as Array<{
+          action?: string;
+          expectedResult?: string;
+          stepOrder?: number;
+        }>)
+      : [];
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.testStep.deleteMany({ where: { testCaseId: id } });
+      if (snapshotSteps.length > 0) {
+        await tx.testStep.createMany({
+          data: snapshotSteps.map((s, idx) => ({
+            testCaseId: id,
+            action: String(s.action ?? ''),
+            expectedResult: String(s.expectedResult ?? ''),
+            stepOrder: typeof s.stepOrder === 'number' ? s.stepOrder : idx,
+          })),
+        });
+      }
+
+      const updated = await tx.testCase.update({
+        where: { id },
+        data: {
+          title: targetVersion.title,
+          description: targetVersion.description,
+          preConditions: targetVersion.preConditions,
+          postConditions: targetVersion.postConditions,
+          priority: targetVersion.priority,
+          status: targetVersion.status,
+          version: { increment: 1 },
+        },
+        include: {
+          steps: { orderBy: { stepOrder: 'asc' } },
+          tags: true,
+          versions: {
+            orderBy: { version: 'desc' },
+            include: { changedBy: { select: { id: true, name: true } } },
+          },
+        },
+      });
+
+      await tx.testCaseVersion.create({
+        data: {
+          testCaseId: updated.id,
+          version: updated.version,
+          title: updated.title,
+          description: updated.description,
+          preConditions: updated.preConditions,
+          postConditions: updated.postConditions,
+          priority: updated.priority,
+          status: updated.status,
+          stepsSnapshot: updated.steps.map((s) => ({
+            action: s.action,
+            expectedResult: s.expectedResult,
+            stepOrder: s.stepOrder,
+          })),
+          changedById: userId || null,
+        },
+      });
+
+      return updated;
     });
   }
 
