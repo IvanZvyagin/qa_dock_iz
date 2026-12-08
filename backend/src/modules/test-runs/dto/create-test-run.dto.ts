@@ -47,3 +47,18 @@ export class UpdateTestResultDto {
   @IsString()
   defectUrl?: string;
 }
+
+export class RerunTestRunDto {
+  @IsOptional()
+  @IsString()
+  title?: string;
+
+  @IsOptional()
+  @IsString()
+  environment?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsEnum(TestResultStatus, { each: true })
+  statuses?: TestResultStatus[];
+}

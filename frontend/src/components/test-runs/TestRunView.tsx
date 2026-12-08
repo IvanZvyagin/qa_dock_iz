@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
@@ -16,12 +16,27 @@ import {
   ArrowLeft,
   Trash2,
   Bug,
+  RotateCcw,
+  Paperclip,
+  Monitor,
+  Keyboard,
+  GitBranch,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { api } from '../../lib/api';
-import { cn, getPriorityColor, getStatusColor, getPriorityLabel, getStatusLabel } from '../../lib/utils';
+import {
+  cn,
+  getPriorityColor,
+  getStatusColor,
+  getPriorityLabel,
+  getStatusLabel,
+} from '../../lib/utils';
+import { buildDefectPayload } from '../../lib/testRunHelpers';
 import { CardsSkeleton } from '../ui/Skeleton';
 import { useToast } from '../ui/Toast';
+import { ResultAttachmentsPanel } from './ResultAttachmentsPanel';
+
+type StatusFilter = 'ALL' | 'NOT_STARTED' | 'FAILED' | 'BLOCKED' | 'PASSED' | 'SKIPPED';
 
 export const TestRunView: React.FC = () => {
   const { currentProject, setActiveTab, activeTestRunId, user } = useAppStore();
@@ -41,12 +56,16 @@ export const TestRunView: React.FC = () => {
   const [stepResults, setStepResults] = useState<Record<string, string>>({});
   const [failureReason, setFailureReason] = useState('');
   const [defectUrl, setDefectUrl] = useState('');
+  const [autoAdvance, setAutoAdvance] = useState(true);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [configFilter, setConfigFilter] = useState<string>('ALL');
 
   useEffect(() => {
     if (activeTestRunId) {
       setActiveRunId(activeTestRunId);
     }
   }, [activeTestRunId]);
+
   const [isCreatingRun, setIsCreatingRun] = useState(false);
   const [newRunTitle, setNewRunTitle] = useState('');
   const [newRunEnv, setNewRunEnv] = useState('staging');
@@ -56,28 +75,13 @@ export const TestRunView: React.FC = () => {
 
   const { data: integrations = [] } = useQuery<any[]>({
     queryKey: ['integrations', currentProject?.id],
-    queryFn: async () => (await api.get(`/projects/${currentProject!.id}/integrations`)).data,
+    queryFn: async () =>
+      (await api.get(`/projects/${currentProject!.id}/integrations`)).data,
     enabled: Boolean(currentProject?.id),
   });
-  const issueTrackers = integrations.filter((i: any) => i.isActive && (i.type === 'JIRA' || i.type === 'YOUTRACK'));
-
-  const handleCreateBug = async (trackerId: string) => {
-    if (!currentProject?.id || !selectedResult) return;
-    try {
-      const res = await api.post(`/projects/${currentProject.id}/integrations/${trackerId}/create-issue`, {
-        summary: `[QA Dock] Failed: ${selectedResult.testCase?.title || 'Test Case'}`,
-        description: `Test Run: ${activeRunId || ''}\nError:\n${errorLogs || actualResultNote || 'No details'}`,
-        testResultId: selectedResult.id,
-      });
-      if (res.data?.issueUrl) {
-        setDefectUrl(res.data.issueUrl);
-        toast.success(res.data.mode === 'api' ? `Баг создан: ${res.data.issueKey}` : 'Открыта форма создания бага');
-        window.open(res.data.issueUrl, '_blank', 'noopener,noreferrer');
-      }
-    } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Не удалось создать баг');
-    }
-  };
+  const issueTrackers = integrations.filter(
+    (i: any) => i.isActive && (i.type === 'JIRA' || i.type === 'YOUTRACK'),
+  );
 
   // Fetch all runs
   const { data: runs = [], isLoading: isLoadingRuns } = useQuery({
@@ -91,11 +95,13 @@ export const TestRunView: React.FC = () => {
   });
 
   // Fetch active run details
-  const { data: runDetails, isLoading: isLoadingDetails } = useQuery({
+  const { data: runDetails } = useQuery({
     queryKey: ['test-run', currentProject?.id, activeRunId],
     queryFn: async () => {
       if (!currentProject?.id || !activeRunId) return null;
-      const res = await api.get(`/projects/${currentProject.id}/test-runs/${activeRunId}`);
+      const res = await api.get(
+        `/projects/${currentProject.id}/test-runs/${activeRunId}`,
+      );
       return res.data;
     },
     enabled: !!currentProject?.id && !!activeRunId,
@@ -106,7 +112,9 @@ export const TestRunView: React.FC = () => {
     queryKey: ['test-cases-for-run', currentProject?.id],
     queryFn: async () => {
       if (!currentProject?.id) return [];
-      const res = await api.get(`/projects/${currentProject.id}/test-cases?limit=100`);
+      const res = await api.get(
+        `/projects/${currentProject.id}/test-cases?limit=100`,
+      );
       return res.data.items || [];
     },
     enabled: isCreatingRun && !!currentProject?.id,
@@ -130,6 +138,61 @@ export const TestRunView: React.FC = () => {
     }
   }, [allTestCases]);
 
+  // Reset filters when switching runs
+  useEffect(() => {
+    setStatusFilter('ALL');
+    setConfigFilter('ALL');
+    setSelectedResultId(null);
+  }, [activeRunId]);
+
+  const getResultConfigName = (res: any): string | null =>
+    res?.configuration?.name || res?.testPoint?.configuration?.name || null;
+
+  // Distinct configurations in current run
+  const runConfigurations = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of runDetails?.testResults || []) {
+      const cfg = r.configuration || r.testPoint?.configuration;
+      if (cfg?.id && cfg?.name) {
+        map.set(cfg.id, cfg.name);
+      }
+    }
+    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+  }, [runDetails?.testResults]);
+
+  // Filtered results list
+  const filteredResults = useMemo(() => {
+    const all = runDetails?.testResults || [];
+    return all.filter((r: any) => {
+      if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
+      if (configFilter !== 'ALL') {
+        const cfgId = r.configurationId || r.configuration?.id || r.testPoint?.configuration?.id;
+        if (cfgId !== configFilter) return false;
+      }
+      return true;
+    });
+  }, [runDetails?.testResults, statusFilter, configFilter]);
+
+  const selectedResult =
+    filteredResults.find((r: any) => r.id === selectedResultId) ||
+    runDetails?.testResults?.find((r: any) => r.id === selectedResultId) ||
+    filteredResults[0] ||
+    runDetails?.testResults?.[0];
+
+  useEffect(() => {
+    if (selectedResult) {
+      setActualResultNote(selectedResult.actualResult || '');
+      setErrorLogs(selectedResult.errorLogs || '');
+      setStepResults(
+        selectedResult.stepResults && typeof selectedResult.stepResults === 'object'
+          ? selectedResult.stepResults
+          : {},
+      );
+      setFailureReason(selectedResult.failureReason || '');
+      setDefectUrl(selectedResult.defectUrl || '');
+    }
+  }, [selectedResult?.id]);
+
   // Create Run Mutation
   const createRunMutation = useMutation({
     mutationFn: async (dto: any) => {
@@ -147,11 +210,37 @@ export const TestRunView: React.FC = () => {
       setActiveRunId(data.id);
     },
     onError: (err: any) => {
-      console.error('Failed to create test run', err);
       const msg = err.response?.data?.message || err.message;
-      const errorMsg = Array.isArray(msg) ? msg.join(', ') : (msg || 'Не удалось создать запуск.');
+      const errorMsg = Array.isArray(msg)
+        ? msg.join(', ')
+        : msg || 'Не удалось создать запуск.';
       setRunError(errorMsg);
       toast.error('Ошибка создания запуска', errorMsg);
+    },
+  });
+
+  // Rerun Failed / Blocked Mutation
+  const rerunMutation = useMutation({
+    mutationFn: async (statuses: string[]) => {
+      if (!currentProject?.id || !activeRunId) return null;
+      const res = await api.post(
+        `/projects/${currentProject.id}/test-runs/${activeRunId}/rerun`,
+        { statuses },
+      );
+      return res.data;
+    },
+    onSuccess: (data) => {
+      if (!data) return;
+      queryClient.invalidateQueries({ queryKey: ['test-runs', currentProject?.id] });
+      toast.success(
+        'Перезапуск создан',
+        `«${data.title}» (${data.stats?.total ?? data.testResults?.length ?? 0} кейсов)`,
+      );
+      setActiveRunId(data.id);
+    },
+    onError: (err: any) => {
+      const msg = err.response?.data?.message || err.message || 'Не удалось создать перезапуск';
+      toast.error('Ошибка перезапуска', Array.isArray(msg) ? msg.join(', ') : msg);
     },
   });
 
@@ -161,7 +250,7 @@ export const TestRunView: React.FC = () => {
       resultId,
       status,
       actualResult,
-      errorLogs,
+      errorLogs: logs,
       stepResults: sr,
       failureReason: fr,
       defectUrl: du,
@@ -175,17 +264,22 @@ export const TestRunView: React.FC = () => {
       defectUrl?: string;
     }) => {
       if (!currentProject?.id || !activeRunId) return;
-      await api.patch(`/projects/${currentProject.id}/test-runs/${activeRunId}/results/${resultId}`, {
-        status,
-        actualResult,
-        errorLogs,
-        stepResults: sr,
-        failureReason: fr || undefined,
-        defectUrl: du || undefined,
-      });
+      await api.patch(
+        `/projects/${currentProject.id}/test-runs/${activeRunId}/results/${resultId}`,
+        {
+          status,
+          actualResult,
+          errorLogs: logs,
+          stepResults: sr,
+          failureReason: fr || undefined,
+          defectUrl: du || undefined,
+        },
+      );
     },
     onSuccess: (_, vars) => {
-      queryClient.invalidateQueries({ queryKey: ['test-run', currentProject?.id, activeRunId] });
+      queryClient.invalidateQueries({
+        queryKey: ['test-run', currentProject?.id, activeRunId],
+      });
       queryClient.invalidateQueries({ queryKey: ['test-runs', currentProject?.id] });
       const statusNames: Record<string, string> = {
         PASSED: 'Пройден успешно',
@@ -195,14 +289,17 @@ export const TestRunView: React.FC = () => {
       };
       toast.info('Статус сохранён', statusNames[vars.status] || vars.status);
 
-      if (runDetails?.testResults) {
-        const nextResult = runDetails.testResults.find(
-          (r: any) => r.id !== selectedResultId && r.status === 'NOT_STARTED',
-        );
-        if (nextResult) {
-          setSelectedResultId(nextResult.id);
-          setActualResultNote(nextResult.actualResult || '');
-          setErrorLogs(nextResult.errorLogs || '');
+      if (autoAdvance && runDetails?.testResults) {
+        const list = filteredResults.length > 0 ? filteredResults : runDetails.testResults;
+        const currentIdx = list.findIndex((r: any) => r.id === vars.resultId);
+        const nextAfter = list
+          .slice(currentIdx + 1)
+          .find((r: any) => r.status === 'NOT_STARTED');
+        const nextAny =
+          nextAfter ||
+          list.find((r: any) => r.id !== vars.resultId && r.status === 'NOT_STARTED');
+        if (nextAny) {
+          setSelectedResultId(nextAny.id);
         }
       }
     },
@@ -227,22 +324,46 @@ export const TestRunView: React.FC = () => {
     },
   });
 
-  const selectedResult = runDetails?.testResults?.find((r: any) => r.id === selectedResultId) ||
-    runDetails?.testResults?.[0];
+  const handleCreateBug = async (trackerId: string) => {
+    if (!currentProject?.id || !selectedResult) return;
+    const payload = buildDefectPayload({
+      runTitle: runDetails?.title,
+      runId: activeRunId,
+      environment: runDetails?.environment,
+      configurationName: getResultConfigName(selectedResult),
+      testCase: selectedResult.testCase,
+      stepResults,
+      actualResult: actualResultNote,
+      errorLogs,
+      failureReason,
+      attachments: selectedResult.attachments || [],
+    });
 
-  useEffect(() => {
-    if (selectedResult) {
-      setActualResultNote(selectedResult.actualResult || '');
-      setErrorLogs(selectedResult.errorLogs || '');
-      setStepResults(
-        selectedResult.stepResults && typeof selectedResult.stepResults === 'object'
-          ? selectedResult.stepResults
-          : {},
+    try {
+      const res = await api.post(
+        `/projects/${currentProject.id}/integrations/${trackerId}/create-issue`,
+        {
+          summary: payload.summary,
+          description: payload.description,
+          testResultId: selectedResult.id,
+        },
       );
-      setFailureReason(selectedResult.failureReason || '');
-      setDefectUrl(selectedResult.defectUrl || '');
+      if (res.data?.issueUrl) {
+        setDefectUrl(res.data.issueUrl);
+        queryClient.invalidateQueries({
+          queryKey: ['test-run', currentProject.id, activeRunId],
+        });
+        toast.success(
+          res.data.mode === 'api'
+            ? `Баг создан: ${res.data.issueKey}`
+            : 'Открыта форма создания бага',
+        );
+        window.open(res.data.issueUrl, '_blank', 'noopener,noreferrer');
+      }
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Не удалось создать баг');
     }
-  }, [selectedResult?.id]);
+  };
 
   const handleOpenCreateModal = () => {
     setIsCreatingRun(true);
@@ -261,7 +382,9 @@ export const TestRunView: React.FC = () => {
     }
 
     if (allTestCases.length === 0 && !selectedPlanId) {
-      setRunError('В проекте отсутствуют тест-кейсы. Сначала создайте хотя бы один тест-кейс.');
+      setRunError(
+        'В проекте отсутствуют тест-кейсы. Сначала создайте хотя бы один тест-кейс.',
+      );
       return;
     }
 
@@ -274,7 +397,8 @@ export const TestRunView: React.FC = () => {
       title: newRunTitle.trim(),
       environment: newRunEnv,
       testPlanId: selectedPlanId || undefined,
-      testCaseIds: selectedCaseIds.length > 0 ? selectedCaseIds : undefined,
+      testCaseIds:
+        !selectedPlanId && selectedCaseIds.length > 0 ? selectedCaseIds : undefined,
     });
   };
 
@@ -297,7 +421,20 @@ export const TestRunView: React.FC = () => {
     });
   };
 
-  // Hotkeys P / F / B / S for quick status in active test run
+  const navigateResult = (delta: number) => {
+    if (filteredResults.length === 0) return;
+    const currentIdx = filteredResults.findIndex(
+      (r: any) => r.id === selectedResult?.id,
+    );
+    const nextIdx =
+      currentIdx === -1
+        ? 0
+        : Math.max(0, Math.min(filteredResults.length - 1, currentIdx + delta));
+    const target = filteredResults[nextIdx];
+    if (target) setSelectedResultId(target.id);
+  };
+
+  // Hotkeys: P / F / B / S for status, ArrowUp / ArrowDown / J / K for navigation
   useEffect(() => {
     if (!activeRunId || !selectedResult) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -312,6 +449,18 @@ export const TestRunView: React.FC = () => {
       ) {
         return;
       }
+
+      if (e.key === 'ArrowDown' || e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        navigateResult(1);
+        return;
+      }
+      if (e.key === 'ArrowUp' || e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        navigateResult(-1);
+        return;
+      }
+
       const key = e.key.toLowerCase();
       if (key === 'p') {
         e.preventDefault();
@@ -333,11 +482,20 @@ export const TestRunView: React.FC = () => {
 
   // If viewing active run execution screen
   if (activeRunId && runDetails) {
-    const stats = runDetails.stats || { total: 0, passed: 0, failed: 0, blocked: 0, skipped: 0, notStarted: 0 };
+    const stats = runDetails.stats || {
+      total: 0,
+      passed: 0,
+      failed: 0,
+      blocked: 0,
+      skipped: 0,
+      notStarted: 0,
+    };
     const passedPct = stats.total > 0 ? (stats.passed / stats.total) * 100 : 0;
     const failedPct = stats.total > 0 ? (stats.failed / stats.total) * 100 : 0;
     const blockedPct = stats.total > 0 ? (stats.blocked / stats.total) * 100 : 0;
     const skippedPct = stats.total > 0 ? (stats.skipped / stats.total) * 100 : 0;
+    const failedOrBlockedCount = (stats.failed || 0) + (stats.blocked || 0);
+    const selectedConfigName = getResultConfigName(selectedResult);
 
     return (
       <div className="space-y-3.5">
@@ -345,21 +503,40 @@ export const TestRunView: React.FC = () => {
         <div className="bg-white dark:bg-[#0c101c] p-4 rounded-xl border border-slate-200/90 dark:border-slate-800/80 shadow-xs space-y-3 transition-colors">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <button
-                onClick={() => setActiveRunId(null)}
-                className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-medium flex items-center gap-1 mb-0.5"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" /> Все запуски
-              </button>
-              <h2 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+              <div className="flex items-center gap-3 mb-0.5">
+                <button
+                  onClick={() => setActiveRunId(null)}
+                  className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-medium flex items-center gap-1"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" /> Все запуски
+                </button>
+                {runDetails.parentRun && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveRunId(runDetails.parentRun.id)}
+                    className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400"
+                    title="Перейти к исходному прогону"
+                  >
+                    <GitBranch className="w-3 h-3" />
+                    <span>Перезапуск от «{runDetails.parentRun.title}»</span>
+                  </button>
+                )}
+              </div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
                 <span>{runDetails.title}</span>
-                <span className="px-2 py-0.2 rounded-full text-[10px] font-mono bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800">
+                <span className="inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-mono bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800 leading-tight">
                   {runDetails.environment || 'Production'}
                 </span>
+                {runConfigurations.length > 1 && (
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-medium bg-violet-50 text-violet-700 border border-violet-200 dark:bg-violet-950/40 dark:text-violet-300 dark:border-violet-800 leading-tight">
+                    <Monitor className="w-2.5 h-2.5" />
+                    {runConfigurations.length} конфиг.
+                  </span>
+                )}
               </h2>
             </div>
 
-            <div className="flex items-center gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs">
               <div className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-semibold">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>{stats.passed} Усп.</span>
@@ -378,6 +555,24 @@ export const TestRunView: React.FC = () => {
               <div className="text-slate-800 dark:text-slate-200 font-mono font-bold px-2 py-0.5 bg-slate-100 dark:bg-slate-800 rounded">
                 Успешность: {stats.passRate}
               </div>
+
+              {failedOrBlockedCount > 0 && (
+                <button
+                  type="button"
+                  disabled={rerunMutation.isPending}
+                  onClick={() => rerunMutation.mutate(['FAILED', 'BLOCKED'])}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 dark:bg-rose-500/10 dark:hover:bg-rose-500/20 dark:text-rose-300 dark:border-rose-500/30 transition-colors disabled:opacity-50"
+                  title="Создать новый прогон только для проваленных и заблокированных кейсов"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>
+                    {rerunMutation.isPending
+                      ? 'Создание...'
+                      : `Перезапустить упавшие (${failedOrBlockedCount})`}
+                  </span>
+                </button>
+              )}
+
               {isAdmin && (
                 <button
                   onClick={() => {
@@ -421,55 +616,132 @@ export const TestRunView: React.FC = () => {
 
         {/* Two-Column Execution Workspace */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
-          {/* Left Column: Test Cases List */}
-          <div className="lg:col-span-5 bg-white dark:bg-[#0c101c] rounded-xl border border-slate-200/90 dark:border-slate-800/80 p-2.5 space-y-1.5 max-h-[75vh] overflow-y-auto shadow-xs">
-            <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider px-2 py-0.5">
-              Тест-кейсы ({runDetails.testResults?.length || 0})
-            </div>
+          {/* Left Column: Test Cases List + Filters */}
+          <div className="lg:col-span-5 bg-white dark:bg-[#0c101c] rounded-xl border border-slate-200/90 dark:border-slate-800/80 p-2.5 space-y-2 max-h-[78vh] flex flex-col shadow-xs">
+            <div className="space-y-1.5 px-1">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                  Тест-кейсы ({filteredResults.length} / {runDetails.testResults?.length || 0})
+                </div>
 
-            <div className="space-y-1">
-              {runDetails.testResults?.map((res: any, idx: number) => {
-                const isSelected = selectedResult?.id === res.id;
-                return (
+                {runConfigurations.length > 1 && (
+                  <select
+                    value={configFilter}
+                    onChange={(e) => setConfigFilter(e.target.value)}
+                    className="px-2 py-0.5 text-[11px] rounded-md bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 focus:outline-none focus:border-indigo-500 max-w-[160px]"
+                  >
+                    <option value="ALL">Все конфигурации</option>
+                    {runConfigurations.map((cfg) => (
+                      <option key={cfg.id} value={cfg.id}>
+                        {cfg.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              {/* Status quick filters */}
+              <div className="flex flex-wrap items-center gap-1">
+                {(
+                  [
+                    { key: 'ALL', label: 'Все', count: stats.total },
+                    { key: 'NOT_STARTED', label: 'В ож.', count: stats.notStarted ?? 0 },
+                    { key: 'FAILED', label: 'Пров.', count: stats.failed },
+                    { key: 'BLOCKED', label: 'Забл.', count: stats.blocked },
+                    { key: 'PASSED', label: 'Усп.', count: stats.passed },
+                  ] as const
+                ).map((chip) => (
                   <button
-                    key={res.id}
-                    onClick={() => {
-                      setSelectedResultId(res.id);
-                      setActualResultNote(res.actualResult || '');
-                      setErrorLogs(res.errorLogs || '');
-                    }}
+                    key={chip.key}
+                    type="button"
+                    onClick={() => setStatusFilter(chip.key)}
                     className={cn(
-                      'w-full text-left p-2.5 rounded-lg border transition-all flex items-center justify-between gap-2.5 group',
-                      isSelected
-                        ? 'bg-indigo-50/80 border-indigo-300 dark:bg-indigo-950/30 dark:border-indigo-700/60 shadow-2xs'
-                        : 'bg-white dark:bg-slate-900/40 border-slate-200/80 dark:border-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-800/40',
+                      'inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 rounded-md text-[10px] font-medium border transition-colors leading-tight',
+                      statusFilter === chip.key
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800',
                     )}
                   >
-                    <div className="flex items-center gap-2 overflow-hidden">
-                      <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                        #{idx + 1}
-                      </span>
-                      <div className="overflow-hidden">
-                        <div className="text-xs font-medium text-slate-900 dark:text-slate-200 truncate group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
-                          {res.testCase?.title}
-                        </div>
-                        <div className="text-[10px] text-slate-400 truncate">
-                          Шагов: {res.testCase?.steps?.length || 0}
-                        </div>
-                      </div>
-                    </div>
+                    <span>{chip.label}</span>
+                    <span className="opacity-75 font-mono">{chip.count}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
 
-                    <span
+            <div className="space-y-1 overflow-y-auto pr-0.5 flex-1">
+              {filteredResults.length === 0 ? (
+                <div className="py-8 text-center text-xs text-slate-400">
+                  Нет кейсов по выбранному фильтру
+                </div>
+              ) : (
+                filteredResults.map((res: any, idx: number) => {
+                  const isSelected = selectedResult?.id === res.id;
+                  const cfgName = getResultConfigName(res);
+                  const attCount = res.attachments?.length || 0;
+
+                  return (
+                    <button
+                      key={res.id}
+                      onClick={() => setSelectedResultId(res.id)}
                       className={cn(
-                        'inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-semibold border uppercase tracking-wider shrink-0 leading-tight',
-                        getStatusColor(res.status),
+                        'w-full text-left p-2.5 rounded-lg border transition-all flex items-center justify-between gap-2 group',
+                        isSelected
+                          ? 'bg-indigo-50/80 border-indigo-300 dark:bg-indigo-950/30 dark:border-indigo-700/60 shadow-2xs'
+                          : 'bg-white dark:bg-slate-900/40 border-slate-200/80 dark:border-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-800/40',
                       )}
                     >
-                      {getStatusLabel(res.status)}
-                    </span>
-                  </button>
-                );
-              })}
+                      <div className="flex items-start gap-2 overflow-hidden min-w-0">
+                        <span className="text-[10px] font-mono text-slate-400 shrink-0 mt-0.5">
+                          {res.testCase?.numericId
+                            ? `#${res.testCase.numericId}`
+                            : `#${idx + 1}`}
+                        </span>
+                        <div className="overflow-hidden min-w-0">
+                          <div className="text-xs font-medium text-slate-900 dark:text-slate-200 truncate group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
+                            {res.testCase?.title}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px] text-slate-400">
+                            <span>Шагов: {res.testCase?.steps?.length || 0}</span>
+                            {cfgName && (
+                              <span className="inline-flex items-center gap-0.5 whitespace-nowrap px-1.5 py-0 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 leading-tight">
+                                <Monitor className="w-2.5 h-2.5" />
+                                {cfgName}
+                              </span>
+                            )}
+                            {attCount > 0 && (
+                              <span
+                                className="inline-flex items-center gap-0.5 text-indigo-600 dark:text-indigo-400"
+                                title={`Вложений: ${attCount}`}
+                              >
+                                <Paperclip className="w-2.5 h-2.5" />
+                                {attCount}
+                              </span>
+                            )}
+                            {res.defectUrl && (
+                              <span
+                                className="inline-flex items-center text-rose-500"
+                                title="Привязан дефект"
+                              >
+                                <Bug className="w-2.5 h-2.5" />
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <span
+                        className={cn(
+                          'inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-semibold border uppercase tracking-wider shrink-0 leading-tight',
+                          getStatusColor(res.status),
+                        )}
+                      >
+                        {getStatusLabel(res.status)}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
             </div>
           </div>
 
@@ -478,7 +750,12 @@ export const TestRunView: React.FC = () => {
             <div className="lg:col-span-7 bg-white dark:bg-[#0c101c] rounded-xl border border-slate-200/90 dark:border-slate-800/80 p-5 space-y-4 shadow-xs">
               {/* Active Test Case Header */}
               <div className="space-y-1.5 border-b border-slate-200/80 dark:border-slate-800/80 pb-3">
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {selectedResult.testCase?.numericId && (
+                    <span className="inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 leading-tight">
+                      #{selectedResult.testCase.numericId}
+                    </span>
+                  )}
                   <span
                     className={cn(
                       'inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-semibold border uppercase tracking-wider leading-tight',
@@ -487,8 +764,19 @@ export const TestRunView: React.FC = () => {
                   >
                     {getPriorityLabel(selectedResult.testCase?.priority)}
                   </span>
+                  {selectedConfigName && (
+                    <span className="inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-medium bg-violet-50 text-violet-700 border border-violet-200 dark:bg-violet-500/10 dark:text-violet-300 dark:border-violet-500/30 leading-tight">
+                      <Monitor className="w-2.5 h-2.5" />
+                      {selectedConfigName}
+                    </span>
+                  )}
+                  {selectedResult.testPoint?.testPlanSuite?.name && (
+                    <span className="inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-50 text-slate-600 border border-slate-200 dark:bg-slate-800/70 dark:text-slate-300 dark:border-slate-700 leading-tight">
+                      {selectedResult.testPoint.testPlanSuite.name}
+                    </span>
+                  )}
                   {selectedResult.testCase?.isAutomated && (
-                    <span className="px-1.5 py-0.2 rounded-full text-[10px] font-medium bg-cyan-50 text-cyan-700 border border-cyan-200 dark:bg-cyan-500/10 dark:text-cyan-400 dark:border-cyan-500/30">
+                    <span className="inline-flex items-center whitespace-nowrap px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-cyan-50 text-cyan-700 border border-cyan-200 dark:bg-cyan-500/10 dark:text-cyan-400 dark:border-cyan-500/30 leading-tight">
                       Автотест
                     </span>
                   )}
@@ -497,15 +785,21 @@ export const TestRunView: React.FC = () => {
                   {selectedResult.testCase?.title}
                 </h3>
                 {selectedResult.testCase?.description && (
-                  <p className="text-xs text-slate-500 dark:text-slate-400">{selectedResult.testCase?.description}</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {selectedResult.testCase?.description}
+                  </p>
                 )}
               </div>
 
               {/* Preconditions */}
               {selectedResult.testCase?.preConditions && (
                 <div className="bg-slate-50 dark:bg-slate-900/60 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs">
-                  <span className="font-semibold text-slate-700 dark:text-slate-300 block mb-0.5">Предусловия:</span>
-                  <span className="text-slate-600 dark:text-slate-400">{selectedResult.testCase?.preConditions}</span>
+                  <span className="font-semibold text-slate-700 dark:text-slate-300 block mb-0.5">
+                    Предусловия:
+                  </span>
+                  <span className="text-slate-600 dark:text-slate-400 whitespace-pre-wrap">
+                    {selectedResult.testCase?.preConditions}
+                  </span>
                 </div>
               )}
 
@@ -518,17 +812,23 @@ export const TestRunView: React.FC = () => {
 
                 <div className="space-y-1.5">
                   {selectedResult.testCase?.steps?.map((step: any, idx: number) => {
-                    const isSharedStep = !!step.sharedTestCaseId || !!step.sharedTestCase;
+                    const isSharedStep =
+                      !!step.sharedTestCaseId || !!step.sharedTestCase;
                     const subSteps = step.sharedTestCase?.steps || [];
+                    const stepStatus = stepResults[step.id || String(idx)];
 
                     return (
                       <div
                         key={step.id || idx}
                         className={cn(
                           'p-2.5 rounded-xl border space-y-1.5 transition-all',
-                          isSharedStep
-                            ? 'bg-indigo-50/50 dark:bg-indigo-950/20 border-indigo-200 dark:border-indigo-800/50'
-                            : 'bg-slate-50/70 dark:bg-slate-900/50 border-slate-200 dark:border-slate-800',
+                          stepStatus === 'FAILED'
+                            ? 'bg-rose-50/60 dark:bg-rose-950/20 border-rose-200 dark:border-rose-800/60'
+                            : stepStatus === 'PASSED'
+                              ? 'bg-emerald-50/40 dark:bg-emerald-950/15 border-emerald-200/80 dark:border-emerald-800/40'
+                              : isSharedStep
+                                ? 'bg-indigo-50/50 dark:bg-indigo-950/20 border-indigo-200 dark:border-indigo-800/50'
+                                : 'bg-slate-50/70 dark:bg-slate-900/50 border-slate-200 dark:border-slate-800',
                         )}
                       >
                         <div className="flex items-start gap-2">
@@ -548,28 +848,32 @@ export const TestRunView: React.FC = () => {
                                 <Sparkles className="w-2.5 h-2.5" />
                                 <span>Модуль общих шагов</span>
                                 {step.sharedTestCase?.title && (
-                                  <span className="text-slate-500 font-normal">({step.sharedTestCase.title})</span>
+                                  <span className="text-slate-500 font-normal">
+                                    ({step.sharedTestCase.title})
+                                  </span>
                                 )}
                               </div>
                             )}
-                            <div className="text-xs text-slate-800 dark:text-slate-200 font-medium">
+                            <div className="text-xs text-slate-800 dark:text-slate-200 font-medium whitespace-pre-wrap">
                               <span className="text-slate-400 mr-1.5">Действие:</span>
                               {step.action}
                             </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                              <span className="text-emerald-600 dark:text-emerald-400 mr-1 font-medium">Результат:</span>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 whitespace-pre-wrap">
+                              <span className="text-emerald-600 dark:text-emerald-400 mr-1 font-medium">
+                                Ожидаемый результат:
+                              </span>
                               {step.expectedResult}
                             </div>
                           </div>
-                          {/* Per-step status buttons */}
+                          {/* Per-step status buttons (light + dark theme friendly) */}
                           <div className="flex items-center gap-1 shrink-0">
                             {[
-                              { st: 'PASSED', label: '✓', cls: 'bg-emerald-600 text-white' },
-                              { st: 'FAILED', label: '✕', cls: 'bg-rose-600 text-white' },
-                              { st: 'BLOCKED', label: '⊘', cls: 'bg-amber-600 text-white' },
-                              { st: 'SKIPPED', label: '⏭', cls: 'bg-slate-600 text-white' },
+                              { st: 'PASSED', label: '✓', title: 'Шаг пройден', cls: 'bg-emerald-600 text-white' },
+                              { st: 'FAILED', label: '✕', title: 'Шаг провален', cls: 'bg-rose-600 text-white' },
+                              { st: 'BLOCKED', label: '⊘', title: 'Шаг заблокирован', cls: 'bg-amber-600 text-white' },
+                              { st: 'SKIPPED', label: '⏭', title: 'Шаг пропущен', cls: 'bg-slate-600 text-white' },
                             ].map((btn) => {
-                              const active = stepResults[step.id || String(idx)] === btn.st;
+                              const active = stepStatus === btn.st;
                               return (
                                 <button
                                   key={btn.st}
@@ -577,16 +881,17 @@ export const TestRunView: React.FC = () => {
                                   onClick={() =>
                                     setStepResults((prev) => ({
                                       ...prev,
-                                      [step.id || String(idx)]: btn.st,
+                                      [step.id || String(idx)]:
+                                        prev[step.id || String(idx)] === btn.st ? '' : btn.st,
                                     }))
                                   }
                                   className={cn(
                                     'w-6 h-6 rounded text-[11px] font-bold border transition-colors',
                                     active
                                       ? `${btn.cls} border-transparent`
-                                      : 'bg-slate-900/60 border-slate-700 text-slate-400 hover:text-white',
+                                      : 'bg-white dark:bg-slate-900/70 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-slate-500',
                                   )}
-                                  title={btn.st}
+                                  title={btn.title}
                                 >
                                   {btn.label}
                                 </button>
@@ -602,12 +907,19 @@ export const TestRunView: React.FC = () => {
                               Вложенные шаги ({subSteps.length}):
                             </div>
                             {subSteps.map((sub: any, sIdx: number) => (
-                              <div key={sub.id || sIdx} className="text-[11px] text-slate-700 dark:text-slate-300 flex items-start gap-1.5 py-0.5">
-                                <span className="text-slate-400 font-mono text-[10px]">{sIdx + 1}.</span>
+                              <div
+                                key={sub.id || sIdx}
+                                className="text-[11px] text-slate-700 dark:text-slate-300 flex items-start gap-1.5 py-0.5"
+                              >
+                                <span className="text-slate-400 font-mono text-[10px]">
+                                  {sIdx + 1}.
+                                </span>
                                 <div>
                                   <span className="font-medium">{sub.action}</span>
                                   <span className="text-slate-400 mx-1">&rarr;</span>
-                                  <span className="text-slate-500 dark:text-slate-400">{sub.expectedResult}</span>
+                                  <span className="text-slate-500 dark:text-slate-400">
+                                    {sub.expectedResult}
+                                  </span>
                                 </div>
                               </div>
                             ))}
@@ -618,6 +930,21 @@ export const TestRunView: React.FC = () => {
                   })}
                 </div>
               </div>
+
+              {/* Evidence Attachments Panel (Ctrl+V screenshots, logs, HAR) */}
+              {currentProject?.id && (
+                <ResultAttachmentsPanel
+                  projectId={currentProject.id}
+                  runId={runDetails.id}
+                  resultId={selectedResult.id}
+                  attachments={selectedResult.attachments || []}
+                  onChanged={() =>
+                    queryClient.invalidateQueries({
+                      queryKey: ['test-run', currentProject.id, activeRunId],
+                    })
+                  }
+                />
+              )}
 
               {/* Actual Results & Failure Logs Form */}
               <div className="space-y-2 pt-1">
@@ -652,19 +979,25 @@ export const TestRunView: React.FC = () => {
                     </select>
                   </div>
                   <div className="space-y-1">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
                       <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
                         Ссылка на дефект (Jira / YouTrack)
                       </label>
                       {issueTrackers.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => handleCreateBug(issueTrackers[0].id)}
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-500 hover:text-rose-400"
-                        >
-                          <Bug className="w-3 h-3" />
-                          Создать баг ({issueTrackers[0].name})
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          {issueTrackers.map((tracker: any) => (
+                            <button
+                              key={tracker.id}
+                              type="button"
+                              onClick={() => handleCreateBug(tracker.id)}
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:underline"
+                              title="Создать дефект с предзаполненным упавшим шагом и логами"
+                            >
+                              <Bug className="w-3 h-3" />
+                              <span>Создать баг ({tracker.name})</span>
+                            </button>
+                          ))}
+                        </div>
                       )}
                     </div>
                     <input
@@ -683,7 +1016,7 @@ export const TestRunView: React.FC = () => {
                   </label>
                   <textarea
                     rows={2}
-                    placeholder="Стек-трейс, ссылка на баг в трекере задач..."
+                    placeholder="Стек-трейс, ответ API, детали ошибки..."
                     value={errorLogs}
                     onChange={(e) => setErrorLogs(e.target.value)}
                     className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-indigo-500 font-mono resize-none transition-colors"
@@ -691,41 +1024,71 @@ export const TestRunView: React.FC = () => {
                 </div>
               </div>
 
-              {/* Status Action Buttons */}
-              <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => handleSetStatus('PASSED')}
-                    className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold shadow-2xs transition-all"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    Успешно
-                  </button>
+              {/* Status Action Buttons + Auto-advance & Hotkey Legend */}
+              <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-800/80 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => handleSetStatus('PASSED')}
+                      className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold shadow-2xs transition-all"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Успешно</span>
+                      <kbd className="ml-0.5 px-1 py-0 text-[9px] rounded bg-emerald-700/70 font-mono">
+                        P
+                      </kbd>
+                    </button>
 
-                  <button
-                    onClick={() => handleSetStatus('FAILED')}
-                    className="flex items-center gap-1.5 px-3.5 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-semibold shadow-2xs transition-all"
-                  >
-                    <XCircle className="w-3.5 h-3.5" />
-                    Провален
-                  </button>
+                    <button
+                      onClick={() => handleSetStatus('FAILED')}
+                      className="flex items-center gap-1.5 px-3.5 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-semibold shadow-2xs transition-all"
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                      <span>Провален</span>
+                      <kbd className="ml-0.5 px-1 py-0 text-[9px] rounded bg-rose-700/70 font-mono">
+                        F
+                      </kbd>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => handleSetStatus('BLOCKED')}
+                      className="flex items-center gap-1 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 rounded-lg text-xs font-medium transition-colors"
+                    >
+                      <span>Заблокирован</span>
+                      <kbd className="px-1 py-0 text-[9px] rounded bg-slate-200 dark:bg-slate-700 font-mono">
+                        B
+                      </kbd>
+                    </button>
+
+                    <button
+                      onClick={() => handleSetStatus('SKIPPED')}
+                      className="flex items-center gap-1 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 rounded-lg text-xs font-medium transition-colors"
+                    >
+                      <SkipForward className="w-3.5 h-3.5" />
+                      <span>Пропустить</span>
+                      <kbd className="px-1 py-0 text-[9px] rounded bg-slate-200 dark:bg-slate-700 font-mono">
+                        S
+                      </kbd>
+                    </button>
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-1.5">
-                  <button
-                    onClick={() => handleSetStatus('BLOCKED')}
-                    className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 rounded-lg text-xs font-medium transition-colors"
-                  >
-                    Заблокирован
-                  </button>
-
-                  <button
-                    onClick={() => handleSetStatus('SKIPPED')}
-                    className="flex items-center gap-1 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 rounded-lg text-xs font-medium transition-colors"
-                  >
-                    <SkipForward className="w-3.5 h-3.5" />
-                    Пропустить
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-500 dark:text-slate-400">
+                    <input
+                      type="checkbox"
+                      checked={autoAdvance}
+                      onChange={(e) => setAutoAdvance(e.target.checked)}
+                      className="rounded border-slate-300 dark:border-slate-700 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>Автопереход к следующему непройденному кейсу</span>
+                  </label>
+                  <div className="inline-flex items-center gap-1.5">
+                    <Keyboard className="w-3 h-3" />
+                    <span>↑/↓ — навигация • P/F/B/S — статус • Ctrl+V — скриншот</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -745,7 +1108,9 @@ export const TestRunView: React.FC = () => {
       {/* Action Header */}
       <div className="flex items-center justify-between bg-white dark:bg-[#0c101c] p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-800/80 shadow-xs transition-colors">
         <div>
-          <h2 className="text-xs font-semibold text-slate-900 dark:text-slate-100">Тестовые запуски (Тест-раны)</h2>
+          <h2 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+            Тестовые запуски (Тест-раны)
+          </h2>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
             Проведение ручного тестирования и мониторинг автоматических прогонов CI/CD.
           </p>
@@ -764,7 +1129,9 @@ export const TestRunView: React.FC = () => {
       {isCreatingRun && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 dark:bg-black/80 backdrop-blur-xs p-4 animate-in fade-in duration-150">
           <div className="bg-white dark:bg-[#0c101c] border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-lg p-5 space-y-3.5 shadow-2xl">
-            <h3 className="text-xs font-semibold text-slate-900 dark:text-white">Начать новый запуск</h3>
+            <h3 className="text-xs font-semibold text-slate-900 dark:text-white">
+              Начать новый запуск
+            </h3>
 
             {runError && (
               <div className="p-2.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/30 dark:border-rose-800 dark:text-rose-400 text-xs flex items-center gap-2">
@@ -863,7 +1230,9 @@ export const TestRunView: React.FC = () => {
                       }}
                       className="text-indigo-600 dark:text-indigo-400 hover:underline text-xs"
                     >
-                      {selectedCaseIds.length === allTestCases.length ? 'Снять выбор' : 'Выбрать все'}
+                      {selectedCaseIds.length === allTestCases.length
+                        ? 'Снять выбор'
+                        : 'Выбрать все'}
                     </button>
                   </div>
                   <div className="max-h-36 overflow-y-auto space-y-1 p-2 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
@@ -904,7 +1273,10 @@ export const TestRunView: React.FC = () => {
               <button
                 type="button"
                 onClick={handleStartRun}
-                disabled={createRunMutation.isPending || (allTestCases.length === 0 && !selectedPlanId)}
+                disabled={
+                  createRunMutation.isPending ||
+                  (allTestCases.length === 0 && !selectedPlanId)
+                }
                 className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-lg text-xs font-semibold shadow-2xs"
               >
                 {createRunMutation.isPending ? 'Запуск...' : 'Запустить'}
@@ -926,7 +1298,14 @@ export const TestRunView: React.FC = () => {
           </div>
         ) : (
           runs.map((run: any) => {
-            const stats = run.stats || { total: 0, passed: 0, failed: 0, blocked: 0, skipped: 0, notStarted: 0 };
+            const stats = run.stats || {
+              total: 0,
+              passed: 0,
+              failed: 0,
+              blocked: 0,
+              skipped: 0,
+              notStarted: 0,
+            };
             const passPct = stats.total > 0 ? (stats.passed / stats.total) * 100 : 0;
 
             return (
@@ -936,11 +1315,22 @@ export const TestRunView: React.FC = () => {
                 className="bg-white dark:bg-[#0c101c] rounded-xl border border-slate-200/90 dark:border-slate-800/80 p-4 hover:border-indigo-300 dark:hover:border-slate-700 transition-all cursor-pointer group shadow-xs flex flex-col justify-between space-y-3"
               >
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800">
-                      {run.environment || 'Default'}
-                    </span>
-                    <div className="flex items-center gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="inline-flex items-center whitespace-nowrap px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800 leading-tight">
+                        {run.environment || 'Default'}
+                      </span>
+                      {run.parentRun && (
+                        <span
+                          className="inline-flex items-center gap-0.5 whitespace-nowrap px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:border-amber-500/30 leading-tight"
+                          title={`Перезапуск от «${run.parentRun.title}»`}
+                        >
+                          <RotateCcw className="w-2.5 h-2.5" />
+                          Перезапуск
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
                       <span className="text-[10px] text-slate-400 font-mono">
                         {new Date(run.createdAt).toLocaleDateString()}
                       </span>
@@ -970,7 +1360,9 @@ export const TestRunView: React.FC = () => {
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="text-slate-500 dark:text-slate-400">Успешность</span>
-                    <span className="text-slate-800 dark:text-slate-200 font-bold font-mono">{stats.passRate}</span>
+                    <span className="text-slate-800 dark:text-slate-200 font-bold font-mono">
+                      {stats.passRate}
+                    </span>
                   </div>
                   <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
                     <div className="bg-emerald-500" style={{ width: `${passPct}%` }} />
@@ -986,10 +1378,16 @@ export const TestRunView: React.FC = () => {
                 {/* Stats Breakdown */}
                 <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 pt-2 border-t border-slate-100 dark:border-slate-800/80">
                   <div className="flex items-center gap-2.5">
-                    <span className="text-emerald-600 dark:text-emerald-400 font-medium">{stats.passed} Усп.</span>
-                    <span className="text-rose-600 dark:text-rose-400 font-medium">{stats.failed} Пров.</span>
+                    <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                      {stats.passed} Усп.
+                    </span>
+                    <span className="text-rose-600 dark:text-rose-400 font-medium">
+                      {stats.failed} Пров.
+                    </span>
                     {stats.blocked > 0 && (
-                      <span className="text-orange-600 dark:text-orange-400 font-medium">{stats.blocked} Забл.</span>
+                      <span className="text-orange-600 dark:text-orange-400 font-medium">
+                        {stats.blocked} Забл.
+                      </span>
                     )}
                     <span>{stats.notStarted ?? 0} В ож.</span>
                   </div>

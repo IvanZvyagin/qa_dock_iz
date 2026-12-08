@@ -71,8 +71,11 @@ services:
       KEYCLOAK_PUBLIC_URL: http://localhost:8080
       KEYCLOAK_REALM: qa-dock
       KEYCLOAK_CLIENT_ID: qa-dock-client
+      UPLOADS_DIR: /app/uploads
     ports:
       - "4000:4000"
+    volumes:
+      - uploads_data:/app/uploads
     depends_on:
       postgres:
         condition: service_healthy
@@ -106,4 +109,6 @@ networks:
 
 volumes:
   postgres_data:
+    driver: local
+  uploads_data:
     driver: local

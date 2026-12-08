@@ -223,7 +223,7 @@ export class IntegrationsService {
 
     if (dto.testResultId && issueUrl) {
       await this.prisma.testResult.updateMany({
-        where: { id: dto.testResultId },
+        where: { id: dto.testResultId, testRun: { projectId } },
         data: { defectUrl: issueUrl },
       });
     }

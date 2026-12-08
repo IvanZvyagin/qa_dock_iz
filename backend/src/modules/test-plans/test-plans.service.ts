@@ -440,35 +440,40 @@ export class TestPlansService {
       points = points.filter((p) => p.configurationId === dto.configurationId);
     }
 
-    // Deduplicate by testCaseId because TestResult has @@unique([testRunId, testCaseId])
-    const uniqueByCase = new Map<string, (typeof points)[number]>();
-    for (const p of points) {
-      if (!uniqueByCase.has(p.testCaseId)) {
-        uniqueByCase.set(p.testCaseId, p);
-      }
-    }
-
-    const selectedPoints = Array.from(uniqueByCase.values());
-    if (selectedPoints.length === 0) {
+    if (points.length === 0) {
       throw new BadRequestException('Нет точек тестирования для запуска');
     }
 
-    const configName =
-      selectedPoints[0]?.configuration?.name || dto.environment || 'Default';
+    const uniqueConfigNames = Array.from(
+      new Set(points.map((p) => p.configuration?.name).filter(Boolean) as string[]),
+    );
+    const uniqueConfigIds = Array.from(
+      new Set(points.map((p) => p.configurationId).filter(Boolean) as string[]),
+    );
+    const singleConfigId =
+      dto.configurationId || (uniqueConfigIds.length === 1 ? uniqueConfigIds[0] : null);
+    const envLabel =
+      dto.environment ||
+      (uniqueConfigNames.length === 1
+        ? uniqueConfigNames[0]
+        : uniqueConfigNames.length > 1
+          ? `${uniqueConfigNames.length} конфиг.`
+          : 'Default');
 
     return this.prisma.testRun.create({
       data: {
         projectId,
         testPlanId: planId,
-        configurationId: dto.configurationId || selectedPoints[0]?.configurationId || null,
+        configurationId: singleConfigId,
         createdById: userId || null,
-        title: dto.title || `${plan.title} — ${configName}`,
-        environment: dto.environment || configName,
+        title: dto.title || `${plan.title} — ${envLabel}`,
+        environment: envLabel,
         status: TestRunStatus.IN_PROGRESS,
         testResults: {
-          create: selectedPoints.map((p) => ({
+          create: points.map((p) => ({
             testCaseId: p.testCaseId,
             testPointId: p.id,
+            configurationId: p.configurationId || null,
             status: TestResultStatus.NOT_STARTED,
           })),
         },

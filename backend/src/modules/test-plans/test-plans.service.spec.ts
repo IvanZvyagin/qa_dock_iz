@@ -45,6 +45,9 @@ describe('TestPlansService.importPlan', () => {
       testPoint: {
         createMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
+      testRun: {
+        create: jest.fn().mockImplementation(({ data }) => Promise.resolve({ id: 'run-1', ...data })),
+      },
     };
     service = new TestPlansService(prismaMock);
   });
@@ -114,6 +117,59 @@ describe('TestPlansService.importPlan', () => {
         data: expect.objectContaining({
           numericId: 109468,
           title: 'Новый кейс из плана',
+        }),
+      }),
+    );
+  });
+
+  it('launchRunFromPlan launches all configurations for the same test case without dropping duplicates', async () => {
+    prismaMock.testPlan.findFirst.mockResolvedValue({
+      id: 'plan-1',
+      projectId: 'prj-1',
+      title: 'Регресс',
+      suites: [],
+      testRuns: [],
+      testPoints: [
+        {
+          id: 'pt-chrome',
+          testCaseId: 'tc-uuid-1',
+          testPlanSuiteId: 'ps-1',
+          configurationId: 'cfg-chrome',
+          configuration: { id: 'cfg-chrome', name: 'Chrome' },
+        },
+        {
+          id: 'pt-firefox',
+          testCaseId: 'tc-uuid-1',
+          testPlanSuiteId: 'ps-1',
+          configurationId: 'cfg-firefox',
+          configuration: { id: 'cfg-firefox', name: 'Firefox' },
+        },
+      ],
+    });
+
+    await service.launchRunFromPlan('prj-1', 'plan-1', 'user-1', {});
+
+    expect(prismaMock.testRun.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          configurationId: null,
+          environment: '2 конфиг.',
+          testResults: {
+            create: [
+              {
+                testCaseId: 'tc-uuid-1',
+                testPointId: 'pt-chrome',
+                configurationId: 'cfg-chrome',
+                status: 'NOT_STARTED',
+              },
+              {
+                testCaseId: 'tc-uuid-1',
+                testPointId: 'pt-firefox',
+                configurationId: 'cfg-firefox',
+                status: 'NOT_STARTED',
+              },
+            ],
+          },
         }),
       }),
     );
